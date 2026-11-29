@@ -30,23 +30,30 @@
 | 電源 | 18650 ×1 + XL6009 升壓至 6V |
 | 光感 | 光敏電阻模組（VCC/GND/DO/AO） |
 | 濕度 | 電容式土壤濕度感測器 |
-| 人體感測 | HC-SR501 PIR |
+| 人體感測 | HC-SR501 PIR（偵測人來互動，不是避障） |
 | 對站 | IR 發射 / 接收 |
 | 盆栽 | 約 φ64 mm |
 
-### ESP32-S3 腳位（2026-11-10 版接線）
+### ESP32-S3 腳位（2026-11-30 版接線）
+
+ADC1（GPIO1–10）整排留給類比感測器，之後開 Wi-Fi 也不受影響；數位訊號全部搬到 G11 以後。
 
 | 功能 | GPIO |
 |---|---|
-| TB6612 PWMA / AIN1 / AIN2 | G4 / G5 / G6 |
-| TB6612 PWMB / BIN1 / BIN2 | G7 / G15 / G16 |
-| TB6612 STBY | G9 |
-| PIR OUT | G17 |
-| IR 發射 DAT | G18 |
-| IR 接收（預留） | G8 |
+| 光敏 AO：前 / 左 / 後 / 右 | G1 / G2 / G4 / G5 |
+| 土壤濕度 AO | G6 |
+| （保留，例如電池電壓） | G7–G10 |
+| TB6612 PWMA / AIN1 / AIN2（左輪） | G11 / G12 / G13 |
+| TB6612 PWMB / BIN1 / BIN2（右輪） | G14 / G15 / G16 |
+| TB6612 STBY | G17 |
+| PIR OUT | G18 |
+| IR 接收（水站信標） | G21 |
+| 緊急停止 | G0（板上 BOOT 鍵，不用另外接） |
+| 車頭對站開關（選配） | 未定，改 `config.h` 的 `PIN_DOCK_SW` |
 
-> ⚠️ `firmware/plantpet_wheels/plantpet_wheels.ino` 還是較早的腳位（AIN 12/13/14、BIN 16/17/18、STBY 21）。照上表接線的話，要先改程式開頭的腳位常數。
-> 避開的腳：0/3/45/46（開機腳）、19/20（USB）、26–37（Flash/PSRAM）。ADC 請用 ADC1（GPIO1–10），ADC2 跟 Wi-Fi 衝突。
+> 腳位都寫在 `firmware/plantpet/config.h`，`plantpet_wheels`、`ldr_single` 測試程式也已改成這版。
+> 避開的腳：0/3/45/46（開機腳，G0 只當按鍵讀取）、19/20（USB）、26–37（Flash/PSRAM）、43/44（UART0）。
+> IR 改成「水站發射、車子接收」，水站程式在 `firmware/station_beacon/`。
 
 ## 機構設計
 
@@ -67,6 +74,10 @@
 
 ```
 firmware/
+  plantpet/          主程式：config.h / motion.h / sensors.h / circadian.h / behaviors.h + plantpet.ino
+                     優先權：緊急停止 > 找水(IR，口渴時不理人) > 跟人互動(PIR) > 找光(LDR) > 休息
+                     日照節律：晚上睡覺、一天曬夠時數就不再追光
+  station_beacon/    水站 IR 信標（38kHz 脈衝串）
   plantpet_wheels/   差速驅動測試（序列埠 w/a/s/d 控制，需 esp32 core 3.x）
   ldr_single/        單顆光敏電阻模組測試
 cad/

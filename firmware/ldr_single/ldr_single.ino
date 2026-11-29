@@ -1,5 +1,5 @@
-const int AO_PIN = 34;  // AO → P34
-const int DO_PIN = 35;  // DO → P35
+const int AO_PIN = 1;   // AO → GPIO1（ESP32-S3 的 ADC1；舊的 34 在 S3 上不能用）
+const int DO_PIN = 7;   // DO → GPIO7（只是測試用，主程式不接 DO）
 
 void setup() {
   Serial.begin(115200);

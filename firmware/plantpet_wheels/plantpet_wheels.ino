@@ -4,10 +4,10 @@
  * 環境：Arduino IDE，esp32 開發板套件 3.x（使用 ledcAttach / ledcWrite 新 API）
  *
  * 接線（TB6612FNG → ESP32-S3）
- *   AIN1 → GPIO12    BIN1 → GPIO16
- *   AIN2 → GPIO13    BIN2 → GPIO17
- *   PWMA → GPIO14    PWMB → GPIO18
- *   STBY → GPIO21
+ *   PWMA → GPIO11    PWMB → GPIO14
+ *   AIN1 → GPIO12    BIN1 → GPIO15
+ *   AIN2 → GPIO13    BIN2 → GPIO16
+ *   STBY → GPIO17   （2026-11-30 版接線，跟 firmware/plantpet 一致）
  *   VCC  → 3.3V      VM   → 升壓後 6V
  *   GND  → GND（ESP32、TB6612、電池三者共地）
  *   A01/A02 → 左馬達   B01/B02 → 右馬達
@@ -22,9 +22,9 @@
  */
 
 // ---------- 腳位 ----------
-const int AIN1 = 12, AIN2 = 13, PWMA = 14;   // 左輪
-const int BIN1 = 16, BIN2 = 17, PWMB = 18;   // 右輪
-const int STBY = 21;
+const int AIN1 = 12, AIN2 = 13, PWMA = 11;   // 左輪
+const int BIN1 = 15, BIN2 = 16, PWMB = 14;   // 右輪
+const int STBY = 17;
 
 // ---------- PWM 設定 ----------
 const uint32_t PWM_FREQ = 20000;  // 20 kHz，超出人耳範圍，馬達不會嘰嘰叫
