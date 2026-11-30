@@ -1,7 +1,8 @@
 /*
  * PlantPet 主程式
  * 硬體：GOOUUU ESP32-S3 + TB6612FNG + N20-210 ×2（差速）
- *      光敏電阻 ×4、電容式土壤濕度、HC-SR501 PIR、IR 接收頭
+ *      光敏電阻 ×4、電容式土壤濕度、HC-SR501 PIR、IR 接收頭、排水舵機
+ *      水站：另一片 ESP32（Wi-Fi AP + FTM + ESP-NOW），程式在 firmware/station
  * 環境：Arduino IDE，esp32 開發板套件 3.x
  *
  * 架構：
@@ -9,12 +10,13 @@
  *   motion.h     馬達（非阻塞、平滑加減速）
  *   sensors.h    感測器
  *   circadian.h  日照節律：白天/晚上、今天曬了多久
+ *   comms.h      跟水站通訊：Wi-Fi FTM 測距、ESP-NOW 訊息
  *   behaviors.h  行為狀態機：找水／互動／找光／休息
  *   本檔         開機流程、模式、優先權仲裁、序列埠指令
  *
  * 優先權（高 → 低）：
  *   0. 緊急停止（序列埠 x 或空白鍵、BOOT 鍵）── 立刻煞車，什麼都不做
- *   1. 找水（土壤太乾 → IR 水站）── 口渴時不理人
+ *   1. 找水（土壤太乾 → FTM 縮短距離 → IR 對準 → 到站排水澆水）── 口渴時不理人
  *   2. 跟人互動（PIR 偵測到人 → 打招呼一下下，再繼續）
  *   3. 找光（亮度不在最適區間；晚上不找、今天曬夠了不追光）
  *   4. 休息（白天偶爾慢慢擺動，晚上睡覺）
@@ -35,7 +37,9 @@ PirSensor    pir;
 IrBeacon     ir;
 StopButton   stopBtn;
 Circadian    circ(light);
-Body body{drive, mover, light, soil, pir, ir, circ};
+Link         link;
+DrainServo   drain;
+Body body{drive, mover, light, soil, pir, ir, circ, link, drain};
 
 // ---------- 行為（陣列順序就是優先權） ----------
 WaterBehavior    waterB(body);
@@ -122,6 +126,7 @@ void printStatus() {
   say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f",
       soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
       pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio());
+  say("水站 Wi-Fi：%s | 排水：%s", link.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
   say("%s | 今天日照 %.1f / %.1f 小時%s | msPerDeg=%.2f",
       circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
       circ.quotaMet() ? "（夠了）" : "", msPerDeg);
@@ -135,6 +140,8 @@ void printHelp() {
     "  m         切換手動模式\n"
     "  w a s d   手動：前 左 後 右（每次走一小段會自己停）\n"
     "  t         手動：原地轉一圈，用來校正角度\n"
+    "  o         手動：排水舵機 開 / 關\n"
+    "  f         量一次到水站的 FTM 距離\n"
     "  [ ]       轉一圈不夠/太多 → msPerDeg -0.2 / +0.2\n"
     "  k         測試：假裝口渴，強制去找水站\n"
     "  n         測試：切換白天 / 晚上\n"
@@ -144,6 +151,21 @@ void printHelp() {
 }
 
 // ---------- 序列埠指令 ----------
+bool ftmTestPending = false;
+unsigned long ftmTestAt = 0;
+
+void checkFtmTest() {   // 指令 f 的結果（非阻塞）
+  if (!ftmTestPending) return;
+  if (link.ftmDone()) {
+    ftmTestPending = false;
+    if (link.ftmOk()) say("FTM：約 %.0f cm（已扣 FTM_OFFSET_CM）", link.ftmCm());
+    else say("FTM：量測失敗");
+  } else if (millis() - ftmTestAt > FTM_TIMEOUT_MS) {
+    ftmTestPending = false;
+    say("FTM：逾時");
+  }
+}
+
 void handleSerial() {
   while (Serial.available()) {
     char c = Serial.read();
@@ -161,6 +183,16 @@ void handleSerial() {
         if (c == 'a') mover.turnBy(30);
         if (c == 'd') mover.turnBy(-30);
         if (c == 't') { mover.spin(360 * msPerDeg, true); say("轉一圈（%lums），看是不是剛好回到原位", (unsigned long)(360 * msPerDeg)); }
+        break;
+      case 'o':
+        if (mode != Mode::MANUAL) { say("先按 m 進手動模式"); break; }
+        if (drain.isOpen()) drain.close(); else drain.open();
+        say("排水：%s", drain.isOpen() ? "開" : "關");
+        break;
+      case 'f':
+        if (ftmTestPending) break;
+        if (link.startFtm()) { ftmTestPending = true; ftmTestAt = millis(); say("FTM 量測中…"); }
+        else say("FTM：還沒連上水站 Wi-Fi");
         break;
       case '[': msPerDeg = max(1.0f, msPerDeg - 0.2f); say("msPerDeg = %.2f", msPerDeg); break;
       case ']': msPerDeg += 0.2f; say("msPerDeg = %.2f", msPerDeg); break;
@@ -188,6 +220,8 @@ void setup() {
   stopBtn.begin();
   dockSwitchBegin();
   circ.begin();
+  drain.begin();
+  link.begin();
 
   delay(300);
   say("PlantPet 開機！按 h 看指令");
@@ -199,6 +233,8 @@ void loop() {
   ir.update();
   soil.update();
   circ.update();
+  drain.update();
+  checkFtmTest();
 
   // 0. 停止指令最優先
   handleSerial();

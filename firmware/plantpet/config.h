@@ -28,7 +28,9 @@ constexpr int PIN_STBY = 17;
 constexpr int PIN_PIR      = 18;   // HC-SR501 OUT
 constexpr int PIN_IR_RX    = 21;   // IR 接收頭（VS1838B 之類，收到 38kHz 時輸出 LOW）
 constexpr int PIN_STOP_BTN = 0;    // 板子上的 BOOT 鍵：按一下＝緊急停止，再按＝恢復
-constexpr int PIN_DOCK_SW  = -1;   // 選配：車頭微動開關（接 GND，壓下=LOW）。-1 = 沒裝
+constexpr int PIN_DOCK_SW  = -1;   // 選配：車頭微動開關（接 GND，壓下=LOW）。-1 = 沒裝（水站會用 ESP-NOW 通知，通常不需要）
+constexpr int PIN_DRAIN_SERVO = 47; // 排水舵機訊號（SG90 等，舵機電源接 5V 不要接 3.3V）
+// 註：GPIO38 / 48 在很多 S3 開發板上接了 RGB LED，所以舵機避開
 
 // ---------------------------------------------------------------------
 //  馬達
@@ -72,7 +74,11 @@ constexpr unsigned long SPACEOUT_MAX_MS = 1800;
 // ---------------------------------------------------------------------
 constexpr unsigned long PIR_WARMUP_MS = 30000;  // 開機暖機，這段時間車子不動
 constexpr unsigned long PIR_STILL_MS  = 4000;   // 停超過這麼久，PIR 的訊號才算數
-constexpr unsigned long THINK_PAUSE_MS = PIR_STILL_MS + 800;  // 每走一小段就停下來「想一想」（最後 0.8 秒可以看 PIR）
+// 找光時的「想一想」：平常短暫停一下讀光感；每走 PIR_LOOK_EVERY 步才長停一次，順便看看有沒有人
+// → 不會走太慢，也不會完全看不到人（找水時不理人，所以只用短停）
+constexpr unsigned long SHORT_THINK_MS = 1200;
+constexpr unsigned long LOOK_PAUSE_MS  = PIR_STILL_MS + 800;   // 長停：最後 0.8 秒 PIR 可信
+constexpr int           PIR_LOOK_EVERY = 3;
 
 // 跟人互動（找水時不理人）
 constexpr unsigned long INTERACT_LOOK_MS     = 1500;   // 打完招呼「看著你」多久
@@ -84,7 +90,7 @@ constexpr unsigned long INTERACT_COOLDOWN_MS = 20000;  // 互動完 20 秒內不
 //  - 持續很暗一段時間 → 晚上 → 睡覺，不找光、不晃動
 //  - 天亮後日照時數歸零，新的一天
 // ---------------------------------------------------------------------
-constexpr float         LIGHT_QUOTA_HOURS = 6.0f;          // 每天需要的日照時數（依植物種類調）
+constexpr float         LIGHT_QUOTA_HOURS = 8.0f;          // 金魚草喜歡全日照（至少 6 小時），給 8 小時
 constexpr float         NIGHT_LEVEL = 400;                 // 平均亮度低於這個算暗
 constexpr float         DAY_LEVEL   = 700;                 // 高於這個算亮
 constexpr unsigned long NIGHT_CONFIRM_MS = 20UL * 60 * 1000;  // 暗 20 分鐘才算晚上（不會被影子騙）
@@ -128,14 +134,51 @@ constexpr int           IR_FINE_STEP_DEG  = 15;  // 跟丟時左右細掃
 constexpr int           IR_FINE_RANGE_DEG = 60;
 constexpr unsigned long IR_DWELL_MS    = 300;    // 每格停多久聽訊號
 constexpr int           IR_MAX_SCANS   = 4;      // 轉幾圈都找不到就放棄
-constexpr unsigned long APPROACH_HOP_MS = 500;   // 朝水站每次走多久
+constexpr unsigned long APPROACH_HOP_MS   = 500;   // IR 階段朝水站每次走多久
+constexpr unsigned long APPROACH_PAUSE_MS = 600;   // 每步停下來聽 IR 多久（找水不理人，不用等 PIR）
 constexpr int           DOCK_MAX_HOPS   = 40;
 constexpr unsigned long WANDER_HOP_MS   = 800;
-constexpr float         SOIL_RISE_PCT   = 8;     // 濕度上升這麼多 → 判定水站在澆水了（已到站）
-constexpr unsigned long WATER_TIMEOUT_MS  = 120000;
+constexpr unsigned long WATER_TIMEOUT_MS  = 120000;  // 到站後等這麼久還沒澆完 → 放棄
+constexpr unsigned long READY_RESEND_MS   = 500;
 constexpr unsigned long WATER_COOLDOWN_MS = 60000;
 constexpr unsigned long LEAVE_BACK_MS     = 700;
 constexpr unsigned long FORCED_WATER_MS   = 5000;  // 測試指令 k 時，到站後假裝喝 5 秒
+
+// ---------------------------------------------------------------------
+//  跟水站通訊：車子連上水站的 Wi-Fi（水站是 AP + FTM 回應端），訊息用 ESP-NOW
+//  station.ino 裡的名稱、密碼、頻道要一樣
+// ---------------------------------------------------------------------
+constexpr const char* STATION_SSID = "PlantPet-Station";
+constexpr const char* STATION_PASS = "plantpet123";
+constexpr int         LINK_REPEAT  = 3;           // 重要訊息連送 3 次，防掉包
+
+// ---------------------------------------------------------------------
+//  FTM（Wi-Fi 測距）：遠的時候只知道「距離」不知道方向
+//  → 走一段、量一次：變近就繼續、變遠就掉頭、沒差就換個方向（像細菌找食物）
+//  → 近到 FTM_HANDOFF_CM 以內，交給 IR 對準
+// ---------------------------------------------------------------------
+constexpr bool          USE_FTM          = true;
+constexpr uint8_t       FTM_FRAMES       = 16;    // 每次量測的封包數（16 或 24 較穩）
+constexpr uint16_t      FTM_BURST_PERIOD = 2;     // 單位 100ms
+constexpr int           FTM_SAMPLES      = 5;     // 量 5 次取中位數
+constexpr unsigned long FTM_TIMEOUT_MS   = 1500;
+constexpr float         FTM_OFFSET_CM    = 0;     // 校正：放在已知距離量，把多出來的填這裡 ← 要實測
+constexpr float         FTM_HANDOFF_CM   = 70;    // 近到這個距離就改用 IR（實測 IR 約 90 cm 內有效，留一點誤差空間）
+constexpr float         FTM_NOISE_CM     = 30;    // 變化小於這個當作「沒差」
+constexpr float         FTM_FAR_CM       = 400;   // 比這個遠就走大步
+constexpr float         FTM_NEAR_CM      = 200;   // 比這個近就走小步，免得一下衝過頭
+constexpr unsigned long FTM_HOP_LONG_MS  = 3000;
+constexpr unsigned long FTM_HOP_MID_MS   = 1500;
+constexpr unsigned long FTM_HOP_SHORT_MS = 800;
+constexpr int           FTM_MAX_STEPS    = 30;    // 走這麼多步還沒靠近 → 直接改用 IR 找
+
+// ---------------------------------------------------------------------
+//  排水舵機：到站停好 → 打開；澆完水 → 等水流乾淨 → 關上
+// ---------------------------------------------------------------------
+constexpr int           DRAIN_CLOSED_US = 1000;   // 舵機脈寬（µs）← 實際裝上後調整角度
+constexpr int           DRAIN_OPEN_US   = 2000;
+constexpr unsigned long DRAIN_WAIT_MS   = 15000;  // 澆完後再等多久讓集水盤的水流光
+constexpr bool          DRAIN_RELEASE   = true;   // 轉到位後放鬆，避免舵機一直抖、耗電
 
 // ---------------------------------------------------------------------
 //  休息時的「轉頭運動」（circumnutation）

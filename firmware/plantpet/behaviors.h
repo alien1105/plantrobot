@@ -12,6 +12,7 @@
 #include "motion.h"
 #include "sensors.h"
 #include "circadian.h"
+#include "comms.h"
 
 // 所有行為共用的「身體」
 struct Body {
@@ -22,6 +23,8 @@ struct Body {
   PirSensor&    pir;
   IrBeacon&     ir;
   Circadian&    circ;
+  Link&         link;
+  DrainServo&   drain;
 };
 
 // 前面有人？PIR 只在車子靜止夠久後才算數（車子自己動也會觸發 PIR）
@@ -131,8 +134,16 @@ private:
 };
 
 // =====================================================================
-//  找水：土壤太乾 → 原地轉圈掃 IR → 對準 → 一小步一小步靠近
-//           → 跟丟就左右細掃 → 到站（濕度上升或對站開關）→ 喝飽退出
+//  找水（口渴時不理人）
+//    1. FTM 階段：遠的時候只知道距離。走一段量一次：
+//       變近 → 繼續；變遠 → 掉頭；沒差 → 換個方向（像細菌找食物，有點呆但會到）
+//    2. IR 階段：近到 FTM_HANDOFF_CM → 原地轉圈掃 IR → 對準 → 一小步一小步靠近
+//       跟丟 → 左右細掃；整圈都沒有 → FTM 可能量太近了，回去用 FTM 再靠近一點
+//       （FTM 也用完了才隨便換個地方找）
+//    3. 到站：水站限位開關被壓 → 水站用 ESP-NOW 通知 → 停車、開排水、回 READY
+//    4. 澆水：喝飽（濕度夠）→ 叫水站停；或水站說澆完了
+//    5. 排水：等水流光 → 關排水 → 說 BYE → 後退離開
+//  連不上水站 Wi-Fi 或 FTM 量不到時，直接用 IR 找（跟以前一樣）
 // =====================================================================
 class WaterBehavior : public Behavior {
 public:
@@ -149,23 +160,45 @@ public:
   }
 
   void step() override {
-    // 前進中或停下確認時，隨時檢查是不是已經到站
-    if ((st_ == AIM || st_ == HOP || st_ == CHECK) && arrived()) { startWatering(); return; }
+    // 找的過程中隨時可能到站（水站通知或車頭開關）
+    if (st_ != IDLE && st_ < WATERING && (b_.link.take(MSG_DOCKED) || dockSwitchPressed())) {
+      startDocked();
+      return;
+    }
 
     switch (st_) {
       case IDLE:
-        say("找水：口渴了（濕度 %.0f%%），轉圈圈找水站", b_.soil.percent());
+        say("找水：口渴了（濕度 %.0f%%）", b_.soil.percent());
         daze_.reset();
-        scans_ = 0;
-        soilAtStart_ = b_.soil.percent();
-        startFullScan();
+        scans_ = 0; ftmSteps_ = 0; prevDist_ = -1;
+        b_.link.clearAll();
+        if (USE_FTM && b_.link.connected()) { say("找水：先用 Wi-Fi 量距離"); startFtmRound(); }
+        else { say("找水：連不到水站 Wi-Fi，直接用 IR 找"); startFullScan(); }
         break;
 
+      // ---------- FTM 階段 ----------
+      case FTM_REQ:
+        if (!busy()) {
+          if (b_.link.startFtm()) { ftmT0_ = millis(); st_ = FTM_WAIT; }
+          else ftmResult(false, 0);
+        }
+        break;
+      case FTM_WAIT:
+        if (b_.link.ftmDone())                     ftmResult(b_.link.ftmOk(), b_.link.ftmCm());
+        else if (millis() - ftmT0_ > FTM_TIMEOUT_MS) ftmResult(false, 0);
+        break;
+      case FTM_TURN:
+        if (!busy()) { b_.mover.forward(ftmHopMs_); st_ = FTM_HOP; }
+        break;
+      case FTM_HOP:
+        if (!busy()) startFtmRound();
+        break;
+
+      // ---------- IR 階段 ----------
       case SCAN_PRETURN:
       case SCAN_TURN:
         if (!busy()) startDwell();
         break;
-
       case SCAN_DWELL:
         if (!busy()) {
           ratio_[i_++] = b_.ir.dwellRatio();
@@ -173,27 +206,22 @@ public:
           else evaluateScan();
         }
         break;
-
       case SPACE_OUT:
         if (!busy()) { b_.mover.turnBy(pendingTurn_); st_ = AIM; }
         break;
-
       case AIM:
         if (!busy()) hop();
         break;
-
       case HOP:
         if (!busy()) {
-          b_.mover.pause(THINK_PAUSE_MS);   // 停下來聽訊號
+          b_.mover.pause(APPROACH_PAUSE_MS);   // 停一下聽 IR（找水不理人，不用等 PIR）
           b_.ir.beginDwell();
           st_ = CHECK;
         }
         break;
-
       case CHECK:
         if (!busy()) {
-          float r = b_.ir.dwellRatio();
-          if (r >= IR_SEEN_RATIO) {
+          if (b_.ir.dwellRatio() >= IR_SEEN_RATIO) {
             if (++hops_ > DOCK_MAX_HOPS) { say("找水：走好久還沒到，重新找"); startFullScan(); }
             else hop();
           } else {
@@ -202,43 +230,71 @@ public:
           }
         }
         break;
-
-      case WATERING: {
-        unsigned long t = millis() - waterStart_;
-        if (forced_ && t > FORCED_WATER_MS) { thirsty_ = false; forced_ = false; }
-        if (!thirsty_) {
-          say("找水：喝飽了！（濕度 %.0f%%）退出水站", b_.soil.percent());
-          leave();
-        } else if (t > WATER_TIMEOUT_MS) {
-          say("找水：等好久都沒水…先離開，晚點再來");
-          cooldownUntil_ = millis() + WATER_COOLDOWN_MS;
-          leave();
-        }
-        break;
-      }
-
-      case LEAVE:
-        if (!busy()) st_ = IDLE;
-        break;
-
       case WANDER_TURN:
         if (!busy()) { b_.mover.forward(WANDER_HOP_MS, SLOW_SPEED); st_ = WANDER_HOP; }
         break;
       case WANDER_HOP:
-        if (!busy()) { b_.mover.pause(THINK_PAUSE_MS); st_ = WANDER_THINK; }
+        if (!busy()) { b_.mover.pause(SHORT_THINK_MS); st_ = WANDER_THINK; }
         break;
       case WANDER_THINK:
         if (!busy()) startFullScan();
         break;
+
+      // ---------- 到站之後 ----------
+      case WATERING: {
+        // 水站還在送 DOCKED → 代表它沒收到 READY，補送
+        if (b_.link.take(MSG_DOCKED) && millis() - lastReady_ > READY_RESEND_MS) {
+          b_.link.send(MSG_READY); lastReady_ = millis();
+        }
+        unsigned long t = millis() - waterStart_;
+        if (forced_ && t > FORCED_WATER_MS) { thirsty_ = false; forced_ = false; }
+        if (!thirsty_) {
+          say("找水：喝飽了！（濕度 %.0f%%）請水站停水", b_.soil.percent());
+          b_.link.send(MSG_STOP_WATER);
+          startDraining();
+        } else if (b_.link.take(MSG_WATER_DONE)) {
+          say("找水：水站說澆完了（濕度 %.0f%%）", b_.soil.percent());
+          startDraining();
+        } else if (t > WATER_TIMEOUT_MS) {
+          say("找水：等好久都沒澆完…先離開，晚點再來");
+          b_.link.send(MSG_STOP_WATER);
+          cooldownUntil_ = millis() + WATER_COOLDOWN_MS;
+          startDraining();
+        }
+        break;
+      }
+      case DRAINING:
+        if (millis() - drainStart_ >= DRAIN_WAIT_MS) {
+          b_.drain.close();
+          b_.link.send(MSG_BYE);
+          say("找水：排水關好了，掰掰水站");
+          b_.mover.backward(LEAVE_BACK_MS, SLOW_SPEED);
+          st_ = LEAVE;
+        }
+        break;
+      case LEAVE:
+        if (!busy()) { b_.link.clearAll(); st_ = IDLE; }
+        break;
     }
   }
 
-  void abort() override { st_ = IDLE; }
+  // 被緊急停止打斷：如果正在澆水，叫水站停，關排水（免得邊走邊滴）
+  void abort() override {
+    if (st_ == WATERING || st_ == DRAINING) {
+      b_.link.send(MSG_STOP_WATER);
+      b_.drain.close();
+    }
+    st_ = IDLE;
+  }
 
 private:
+  // 注意：WATERING 之後的狀態要排在最後（step() 開頭用 st_ < WATERING 判斷）
   enum State {
-    IDLE, SCAN_PRETURN, SCAN_TURN, SCAN_DWELL, SPACE_OUT, AIM, HOP, CHECK,
-    WATERING, LEAVE, WANDER_TURN, WANDER_HOP, WANDER_THINK
+    IDLE,
+    FTM_REQ, FTM_WAIT, FTM_TURN, FTM_HOP,
+    SCAN_PRETURN, SCAN_TURN, SCAN_DWELL, SPACE_OUT, AIM, HOP, CHECK,
+    WANDER_TURN, WANDER_HOP, WANDER_THINK,
+    WATERING, DRAINING, LEAVE
   } st_ = IDLE;
 
   void updateThirst() {
@@ -247,15 +303,63 @@ private:
     else if (thirsty_ && !forced_ && p >= SATISFIED_PCT) thirsty_ = false;
   }
 
-  bool arrived() const {
-    return dockSwitchPressed() || b_.soil.percent() >= soilAtStart_ + SOIL_RISE_PCT;
+  // ---- FTM ----
+  void startFtmRound() { nSamp_ = 0; fails_ = 0; st_ = FTM_REQ; }
+
+  void ftmResult(bool ok, float cm) {
+    if (ok) samp_[nSamp_++] = cm; else fails_++;
+    if (nSamp_ < FTM_SAMPLES && fails_ < 3) { st_ = FTM_REQ; return; }
+    if (nSamp_ == 0) {
+      say("找水：Wi-Fi 量不到距離，改用 IR 找");
+      startFullScan();
+      return;
+    }
+    ftmDecide(median(samp_, nSamp_));
   }
 
-  // ---- 掃描 ----
+  void ftmDecide(float d) {
+    if (d <= FTM_HANDOFF_CM) {
+      say("找水：距離約 %.0f cm，夠近了，改用 IR 對準", d);
+      startFullScan();
+      return;
+    }
+    if (++ftmSteps_ > FTM_MAX_STEPS) {
+      say("找水：走好久還是很遠（%.0f cm），直接用 IR 找", d);
+      startFullScan();
+      return;
+    }
+    float turn;
+    if (prevDist_ < 0) {
+      turn = 0;
+      say("找水：距離約 %.0f cm，先往前試試", d);
+    } else if (d < prevDist_ - FTM_NOISE_CM) {
+      turn = daze_.jitter() * 0.5f;                       // 變近了 → 大致保持方向
+      say("找水：%.0f → %.0f cm，變近了！繼續", prevDist_, d);
+    } else if (d > prevDist_ + FTM_NOISE_CM) {
+      turn = 180 + daze_.jitter();                        // 變遠了 → 掉頭
+      say("找水：%.0f → %.0f cm，走反了，掉頭", prevDist_, d);
+    } else {
+      turn = randf(60, 120) * (random(2) ? 1 : -1);       // 沒差 → 換個方向試
+      say("找水：%.0f → %.0f cm，好像沒差，換個方向", prevDist_, d);
+    }
+    prevDist_ = d;
+    ftmHopMs_ = d > FTM_FAR_CM ? FTM_HOP_LONG_MS : d > FTM_NEAR_CM ? FTM_HOP_MID_MS : FTM_HOP_SHORT_MS;
+    b_.mover.turnBy(turn);
+    st_ = FTM_TURN;
+  }
+
+  static float median(float* a, int n) {
+    for (int i = 1; i < n; i++)                // 插入排序（n 很小）
+      for (int j = i; j > 0 && a[j] < a[j - 1]; j--) { float t = a[j]; a[j] = a[j - 1]; a[j - 1] = t; }
+    return a[n / 2];
+  }
+
+  // ---- IR 掃描 ----
   void startFullScan() {
     if (++scans_ > IR_MAX_SCANS) { giveUp(); return; }
     n_ = 360 / IR_SCAN_STEP_DEG; stepDeg_ = IR_SCAN_STEP_DEG;
     startOff_ = 0; circular_ = true; i_ = 0; hops_ = 0;
+    if (scans_ == 1) say("找水：轉圈圈找 IR 信標");
     startDwell();
   }
   void startFineScan() {
@@ -304,8 +408,15 @@ private:
     }
 
     if (centerIdx < 0) {
-      if (circular_) wander();
-      else startFullScan();             // 細掃也沒有 → 整圈重找
+      if (!circular_) { startFullScan(); return; }   // 細掃也沒有 → 整圈重找
+      // 整圈都沒看到：FTM 有誤差，可能其實還在 IR 範圍外 → 回去用 FTM 再靠近
+      if (USE_FTM && b_.link.connected() && ftmSteps_ < FTM_MAX_STEPS) {
+        say("找水：IR 看不到，可能還太遠，再用 Wi-Fi 靠近一點");
+        prevDist_ = -1;
+        startFtmRound();
+      } else {
+        wander();
+      }
       return;
     }
 
@@ -339,21 +450,30 @@ private:
     st_ = IDLE;
   }
 
-  void startWatering() {
-    b_.mover.stop();
-    waterStart_ = millis();
-    say("找水：到站了，等澆水～");
+  // ---- 到站 ----
+  void startDocked() {
+    b_.mover.hardStop();
+    b_.drain.open();
+    b_.link.send(MSG_READY);
+    lastReady_ = waterStart_ = millis();
+    say("找水：到站了！停車、打開排水，請水站澆水");
     st_ = WATERING;
   }
 
-  void leave() { b_.mover.backward(LEAVE_BACK_MS, SLOW_SPEED); st_ = LEAVE; }
+  void startDraining() {
+    drainStart_ = millis();
+    say("找水：等集水盤的水流光（%lu 秒）", DRAIN_WAIT_MS / 1000);
+    st_ = DRAINING;
+  }
 
   Daze daze_;
   bool thirsty_ = false, forced_ = false, circular_ = true;
   float ratio_[24] = {0};
-  int n_ = 0, i_ = 0, scans_ = 0, hops_ = 0;
-  float stepDeg_ = 0, startOff_ = 0, pendingTurn_ = 0, soilAtStart_ = 0;
-  unsigned long cooldownUntil_ = 0, waterStart_ = 0;
+  float samp_[FTM_SAMPLES] = {0};
+  int n_ = 0, i_ = 0, scans_ = 0, hops_ = 0, nSamp_ = 0, fails_ = 0, ftmSteps_ = 0;
+  float stepDeg_ = 0, startOff_ = 0, pendingTurn_ = 0, prevDist_ = -1;
+  unsigned long cooldownUntil_ = 0, waterStart_ = 0, drainStart_ = 0, lastReady_ = 0;
+  unsigned long ftmT0_ = 0, ftmHopMs_ = 0;
 };
 
 // =====================================================================
@@ -386,6 +506,7 @@ public:
           say("找光：%s（亮度 %.0f），出發", avg < LIGHT_LOW ? "好暗" : "太亮了", avg);
           daze_.reset();
           iter_ = 0;
+          thinks_ = 0;
         } else {
           say("找光：繼續找～");
         }
@@ -412,7 +533,12 @@ public:
 private:
   enum State { IDLE, THINK, SPACE_OUT, TURN, HOP } st_ = IDLE;
 
-  void think() { b_.mover.pause(THINK_PAUSE_MS); st_ = THINK; }   // 停下來讓光感穩定、PIR 可判斷
+  // 停下來讓光感穩定；每 PIR_LOOK_EVERY 次才長停，讓 PIR 有機會看到人
+  void think() {
+    bool look = (thinks_++ % PIR_LOOK_EVERY) == 0;
+    b_.mover.pause(look ? LOOK_PAUSE_MS : SHORT_THINK_MS);
+    st_ = THINK;
+  }
 
   void senseAndDecide() {
     LightReading r = b_.light.read();
@@ -461,7 +587,7 @@ private:
   void finish() { st_ = IDLE; lastActive_ = 0; }
 
   Daze daze_;
-  int iter_ = 0;
+  int iter_ = 0, thinks_ = 0;
   float pendingTurn_ = 0;
   unsigned long hopMs_ = 0, cooldownUntil_ = 0, lastActive_ = 0;
 };

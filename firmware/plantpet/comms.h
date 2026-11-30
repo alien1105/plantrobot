@@ -1,0 +1,98 @@
+#pragma once
+// =====================================================================
+//  跟水站通訊
+//    - Wi-Fi：車子當 STA 連上水站的 AP（水站開 FTM 回應），用來量距離
+//    - ESP-NOW：互傳短訊息（到站、可以澆水、停止、澆完、離開）
+//  ESP-NOW 收到訊息是在 Wi-Fi 的工作執行緒，所以只設旗標，主迴圈再用 take() 拿
+// =====================================================================
+#include "config.h"
+#include <WiFi.h>
+#include <esp_now.h>
+#include <atomic>
+
+// ---- 訊息（firmware/station/station.ino 有一模一樣的定義，改的話兩邊都要改）----
+enum MsgType : uint8_t {
+  MSG_DOCKED     = 1,   // 水站 → 車：限位開關被壓下了（沒收到 READY 會每 0.5 秒重送）
+  MSG_READY      = 2,   // 車 → 水站：停好了、排水打開了，可以澆水
+  MSG_STOP_WATER = 3,   // 車 → 水站：喝飽了，停止澆水
+  MSG_WATER_DONE = 4,   // 水站 → 車：澆水結束
+  MSG_BYE        = 5,   // 車 → 水站：排水關好，要離開了
+};
+struct __attribute__((packed)) LinkPacket {
+  uint32_t magic;
+  uint8_t  type;
+  uint8_t  seq;
+};
+constexpr uint32_t LINK_MAGIC = 0x504C5054;   // "PLPT"
+
+class Link {
+public:
+  void begin() {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.onEvent(onFtmReport, ARDUINO_EVENT_WIFI_FTM_REPORT);
+    WiFi.begin(STATION_SSID, STATION_PASS);
+
+    if (esp_now_init() != ESP_OK) { say("通訊：ESP-NOW 初始化失敗"); return; }
+    esp_now_peer_info_t peer = {};
+    memset(peer.peer_addr, 0xFF, 6);   // 廣播，不用知道水站的 MAC
+    peer.channel = 0;                  // 跟著目前連線的頻道
+    peer.ifidx   = WIFI_IF_STA;
+    peer.encrypt = false;
+    esp_now_add_peer(&peer);
+    esp_now_register_recv_cb(onRecv);
+    ok_ = true;
+  }
+
+  bool connected() const { return WiFi.status() == WL_CONNECTED; }
+
+  void send(MsgType t) {
+    if (!ok_) return;
+    static const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    LinkPacket p{LINK_MAGIC, (uint8_t)t, ++seq_};
+    for (int i = 0; i < LINK_REPEAT; i++) esp_now_send(BCAST, (const uint8_t*)&p, sizeof(p));
+  }
+
+  // 收到過這個訊息？（拿了就清掉）
+  bool take(MsgType t) {
+    uint32_t bit = 1u << t;
+    return (flags_.fetch_and(~bit) & bit) != 0;
+  }
+  void clearAll() { flags_.store(0); }
+
+  // ---- FTM 測距 ----
+  bool startFtm() {
+    if (!connected()) return false;
+    ftmDone_ = false;
+    return WiFi.initiateFTM(FTM_FRAMES, FTM_BURST_PERIOD);
+  }
+  bool  ftmDone() const { return ftmDone_; }
+  bool  ftmOk()   const { return ftmOk_; }
+  float ftmCm()   const { return ftmCm_ - FTM_OFFSET_CM; }
+
+private:
+  static void onRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+    if (len != (int)sizeof(LinkPacket)) return;
+    LinkPacket p;
+    memcpy(&p, data, sizeof(p));
+    if (p.magic != LINK_MAGIC || p.type == 0 || p.type >= 32) return;
+    flags_.fetch_or(1u << p.type);
+  }
+
+  static void onFtmReport(arduino_event_t* e) {
+    wifi_event_ftm_report_t* r = &e->event_info.wifi_ftm_report;
+    ftmOk_ = (r->status == FTM_STATUS_SUCCESS);
+    if (ftmOk_) ftmCm_ = (float)r->dist_est;   // 單位 cm
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 2, 0)
+    free(r->ftm_report_data);                  // 舊版 IDF 要自己釋放報告記憶體
+#endif
+    ftmDone_ = true;
+  }
+
+  bool ok_ = false;
+  uint8_t seq_ = 0;
+  static inline std::atomic<uint32_t> flags_{0};
+  static inline volatile bool  ftmDone_ = false;
+  static inline volatile bool  ftmOk_   = false;
+  static inline volatile float ftmCm_   = 0;
+};

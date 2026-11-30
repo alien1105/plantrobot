@@ -48,12 +48,13 @@ ADC1（GPIO1–10）整排留給類比感測器，之後開 Wi-Fi 也不受影�
 | TB6612 STBY | G17 |
 | PIR OUT | G18 |
 | IR 接收（水站信標） | G21 |
+| 排水舵機 | G47（舵機電源接 5V） |
 | 緊急停止 | G0（板上 BOOT 鍵，不用另外接） |
 | 車頭對站開關（選配） | 未定，改 `config.h` 的 `PIN_DOCK_SW` |
 
 > 腳位都寫在 `firmware/plantpet/config.h`，`plantpet_wheels`、`ldr_single` 測試程式也已改成這版。
 > 避開的腳：0/3/45/46（開機腳，G0 只當按鍵讀取）、19/20（USB）、26–37（Flash/PSRAM）、43/44（UART0）。
-> IR 改成「水站發射、車子接收」，水站程式在 `firmware/station_beacon/`。
+> 找水：遠的時候用 Wi-Fi FTM 量距離拉近，近了用 IR 對準（水站發射、車子接收）；到站由水站 ESP32 用 ESP-NOW 通知車子。水站程式在 `firmware/station/`。
 
 ## 機構設計
 
@@ -75,9 +76,10 @@ ADC1（GPIO1–10）整排留給類比感測器，之後開 Wi-Fi 也不受影�
 ```
 firmware/
   plantpet/          主程式：config.h / motion.h / sensors.h / circadian.h / behaviors.h + plantpet.ino
-                     優先權：緊急停止 > 找水(IR，口渴時不理人) > 跟人互動(PIR) > 找光(LDR) > 休息
+                     優先權：緊急停止 > 找水(FTM→IR，口渴時不理人) > 跟人互動(PIR) > 找光(LDR) > 休息
                      日照節律：晚上睡覺、一天曬夠時數就不再追光
-  station_beacon/    水站 IR 信標（38kHz 脈衝串）
+  station/           水站：Wi-Fi AP + FTM 測距、IR 信標、ESP-NOW 通知、限位開關、水泵
+  station_beacon/    只有 IR 信標的測試程式
   plantpet_wheels/   差速驅動測試（序列埠 w/a/s/d 控制，需 esp32 core 3.x）
   ldr_single/        單顆光敏電阻模組測試
 cad/

@@ -92,6 +92,35 @@ private:
 };
 
 // ---------------------------------------------------------------------
+//  排水舵機（50Hz PWM，用 ledc 直接控制，不需要 Servo 函式庫）
+// ---------------------------------------------------------------------
+class DrainServo {
+public:
+  void begin() {
+    ledcAttach(PIN_DRAIN_SERVO, 50, 14);   // 50Hz、14-bit
+    close();
+  }
+  void open()  { write(DRAIN_OPEN_US);   open_ = true;  }
+  void close() { write(DRAIN_CLOSED_US); open_ = false; }
+  bool isOpen() const { return open_; }
+
+  void update() {   // 轉到位後放鬆
+    if (DRAIN_RELEASE && releaseAt_ && millis() >= releaseAt_) {
+      ledcWrite(PIN_DRAIN_SERVO, 0);
+      releaseAt_ = 0;
+    }
+  }
+
+private:
+  void write(int us) {
+    ledcWrite(PIN_DRAIN_SERVO, (uint32_t)us * 16384UL / 20000UL);
+    releaseAt_ = millis() + 700;
+  }
+  bool open_ = false;
+  unsigned long releaseAt_ = 0;
+};
+
+// ---------------------------------------------------------------------
 
 class Mover {
 public:
