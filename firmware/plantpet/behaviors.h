@@ -65,8 +65,9 @@ protected:
 };
 
 // =====================================================================
-//  跟人互動：看到人 → 停下來打招呼（扭一扭、看著你、點點頭）→ 一陣子不理人，繼續做事
-//  白天隨機挑一種招呼方式；晚上只會睏睏地動一下
+//  跟人互動：看到人 → 停下來打招呼 → 一陣子不理人，繼續做事
+//  白天從三種招呼隨機挑一種：扭一扭＋點頭、歪頭看看、開心轉圈圈
+//  晚上只會睏睏地動一下
 // =====================================================================
 class InteractBehavior : public Behavior {
 public:
@@ -83,12 +84,21 @@ public:
       if (b_.circ.isNight()) {
         say("互動：（睡眼惺忪）嗯…有人？");
         seq_ = SLEEPY; len_ = sizeof(SLEEPY) / sizeof(Act);
-      } else if (random(2)) {
-        say("互動：有人！開心扭一扭～");
-        seq_ = HAPPY; len_ = sizeof(HAPPY) / sizeof(Act);
       } else {
-        say("互動：有人？好奇地歪頭看看");
-        seq_ = CURIOUS; len_ = sizeof(CURIOUS) / sizeof(Act);
+        switch (random(3)) {
+          case 0:
+            say("互動：有人！開心扭一扭～");
+            seq_ = HAPPY; len_ = sizeof(HAPPY) / sizeof(Act);
+            break;
+          case 1:
+            say("互動：有人？好奇地歪頭看看");
+            seq_ = CURIOUS; len_ = sizeof(CURIOUS) / sizeof(Act);
+            break;
+          default:
+            say("互動：有人！！開心到轉圈圈～");
+            seq_ = SPIN_JOY; len_ = sizeof(SPIN_JOY) / sizeof(Act);
+            break;
+        }
       }
       idx_ = 0;
       st_ = PLAYING;
@@ -106,14 +116,19 @@ public:
       case FWD:   b_.mover.forward((unsigned long)a.v, SLOW_SPEED); break;
       case BACK:  b_.mover.backward((unsigned long)a.v, SLOW_SPEED); break;
       case PAUSE: b_.mover.pause((unsigned long)a.v); break;
+      case SPIN: {   // 原地轉完整的圈（turnBy 會取最短方向，轉不了 360°，所以另外處理）
+        unsigned long ms = fabsf(a.v) * msPerDeg * TURN_SPEED / (float)SLOW_SPEED;
+        b_.mover.spin(ms, a.v > 0, SLOW_SPEED);
+        break;
+      }
     }
   }
 
   void abort() override { st_ = IDLE; }
 
 private:
-  enum Kind { TURN, FWD, BACK, PAUSE };
-  struct Act { Kind k; float v; };   // TURN 單位是度，其他是 ms
+  enum Kind { TURN, FWD, BACK, PAUSE, SPIN };
+  struct Act { Kind k; float v; };   // TURN / SPIN 單位是度（正＝左），其他是 ms
   static constexpr Act HAPPY[] = {
     {TURN, 15}, {TURN, -30}, {TURN, 30}, {TURN, -15},      // 扭一扭
     {PAUSE, INTERACT_LOOK_MS},                             // 看著你
@@ -122,6 +137,12 @@ private:
   static constexpr Act CURIOUS[] = {
     {TURN, 20}, {PAUSE, 900}, {TURN, -40}, {PAUSE, 900}, {TURN, 20},   // 左看看、右看看
     {PAUSE, INTERACT_LOOK_MS},
+  };
+  static constexpr Act SPIN_JOY[] = {
+    {PAUSE, 400},                                          // 愣一下
+    {SPIN, 360},                                           // 轉一整圈
+    {PAUSE, 300}, {TURN, -10}, {TURN, 10},                 // 停下來晃一下（有點暈）
+    {PAUSE, INTERACT_LOOK_MS},                             // 看著你
   };
   static constexpr Act SLEEPY[] = {
     {TURN, 6}, {PAUSE, 1200}, {TURN, -6},

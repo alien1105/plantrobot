@@ -8,7 +8,7 @@
  *   AIN1 → GPIO12    BIN1 → GPIO15
  *   AIN2 → GPIO13    BIN2 → GPIO16
  *   STBY → GPIO17   （2026-11-30 版接線，跟 firmware/plantpet 一致）
- *   VCC  → 3.3V      VM   → 升壓後 6V
+ *   VCC  → 3.3V      VM   → 充放電模組 5V
  *   GND  → GND（ESP32、TB6612、電池三者共地）
  *   A01/A02 → 左馬達   B01/B02 → 右馬達
  *

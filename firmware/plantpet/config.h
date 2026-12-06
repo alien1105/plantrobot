@@ -53,7 +53,7 @@ constexpr int SLOW_SPEED   = 80;
 constexpr int TURN_SPEED   = 100;
 
 // 沒有編碼器，轉角度靠時間估。用序列埠 m → t 校正（轉一圈看準不準，[ ] 調整）
-inline float msPerDeg = 6.0f;                   // 在 TURN_SPEED 下轉 1 度要幾 ms
+inline float msPerDeg = 21.8f;               // 實測 12/7：5V 供電、TURN_SPEED 100，轉一圈約 7.8 秒（改 TURN_SPEED 要重測）
 constexpr unsigned long MIN_TURN_MS = 25;       // 小於這個就不轉了
 
 // ---------------------------------------------------------------------
@@ -91,8 +91,13 @@ constexpr unsigned long INTERACT_COOLDOWN_MS = 20000;  // 互動完 20 秒內不
 //  - 天亮後日照時數歸零，新的一天
 // ---------------------------------------------------------------------
 constexpr float         LIGHT_QUOTA_HOURS = 8.0f;          // 金魚草喜歡全日照（至少 6 小時），給 8 小時
-constexpr float         NIGHT_LEVEL = 400;                 // 平均亮度低於這個算暗
-constexpr float         DAY_LEVEL   = 700;                 // 高於這個算亮
+// 實測（單顆、有套遮光筒 P-06b，12/7 晚上）：關燈 0、室內開燈約 545、開燈＋手機手電筒約 2230
+// INDOOR_MODE：
+//   true  → 室內：開燈＝白天、關燈＝晚上；檯燈或手電筒當「太陽」
+//   false → 窗邊：用真的日照（LIGHT_LOW / HIGH、DAY_LEVEL 要白天實測後填）
+constexpr bool          INDOOR_MODE = true;
+constexpr float         NIGHT_LEVEL = 300;                          // 低於這個算暗（關燈 0 與開燈 545 之間）
+constexpr float         DAY_LEVEL   = INDOOR_MODE ? 450 : 1000;     // 高於這個才算天亮（室內：開燈就算；窗邊：要比室內燈亮）
 constexpr unsigned long NIGHT_CONFIRM_MS = 20UL * 60 * 1000;  // 暗 20 分鐘才算晚上（不會被影子騙）
 constexpr unsigned long DAY_CONFIRM_MS   = 10UL * 60 * 1000;  // 亮 10 分鐘才算天亮
 constexpr unsigned long MAX_DAY_MS = 24UL * 60 * 60 * 1000;   // 一直沒天黑（室內燈整天開）也最多 24 小時算一天
@@ -104,11 +109,15 @@ constexpr float         CIRCADIAN_TIME_SCALE = 1.0f;       // 測試用：設 60
 // ---------------------------------------------------------------------
 constexpr float LDR_GAIN[4] = {1.0f, 1.0f, 1.0f, 1.0f};  // 前 左 後 右，四顆不一致時校正
 constexpr int   LIGHT_OVERSAMPLE = 8;
-constexpr float LIGHT_LOW  = 1800;   // 最適亮度區間下限 ← 要實測調整
-constexpr float LIGHT_HIGH = 3200;   // 最適亮度區間上限 ← 要實測調整
+// 室內：室內燈約 545 → 太暗，會去找檯燈/手電筒；靠近手電筒約 1500–2200 → 剛好
+// 窗邊：白天實測後填（LOW＝窗邊無直射、HIGH＝接近陽光直射）
+constexpr float LIGHT_LOW  = INDOOR_MODE ? 1500 : 1800;   // 最適亮度區間下限
+constexpr float LIGHT_HIGH = INDOOR_MODE ? 3200 : 3200;   // 最適亮度區間上限
 constexpr float LIGHT_HYST = 200;    // 遲滯：超出區間再多這麼多才出發，避免在邊界抖
 constexpr float LIGHT_FAR  = 1000;   // 離區間這麼遠以上就用最大步伐
-constexpr float LIGHT_MIN_CONTRAST = 0.05f;   // 四面差不多亮時，方向不可信
+// 實測（只開頂燈、單顆轉四向，兩個位置）：對比約 0.09、0.15 → 頂燈也有方向性
+// 決定：頂燈也算光，讓車子往房間亮的那側走（像室內植物往亮處長）；只有真的四面一樣亮才隨便走
+constexpr float LIGHT_MIN_CONTRAST = 0.06f;   // 低於這個當作「四面差不多亮」，方向不可信
 constexpr unsigned long LIGHT_HOP_MIN_MS = 250;  // 接近目標時小步走
 constexpr unsigned long LIGHT_HOP_MAX_MS = 900;  // 離很遠時大步走
 constexpr int           LIGHT_MAX_ITER   = 25;
@@ -118,8 +127,10 @@ constexpr unsigned long LIGHT_RESUME_MS   = 60000;   // 被打斷後 1 分鐘內
 // ---------------------------------------------------------------------
 //  土壤濕度（電容式：越乾數值越高）
 // ---------------------------------------------------------------------
-constexpr int   SOIL_RAW_DRY  = 2900;  // 放在空氣中的讀值 ← 要實測
-constexpr int   SOIL_RAW_WET  = 1300;  // 插在水裡的讀值   ← 要實測
+// 暫定（12/7 實測，3.3V 供電）：空氣中 2477、插在水裡 1435
+// 有土之後改用「乾盆土」和「剛澆透的盆土」的 raw 值，範圍會更貼近實際
+constexpr int   SOIL_RAW_DRY  = 2477;  // 0%
+constexpr int   SOIL_RAW_WET  = 1435;  // 100%
 constexpr float THIRSTY_PCT   = 30;    // 低於這個就口渴
 constexpr float SATISFIED_PCT = 60;    // 高於這個就喝飽
 constexpr unsigned long SOIL_POLL_MS = 500;

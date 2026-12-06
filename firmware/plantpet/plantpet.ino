@@ -37,9 +37,9 @@ PirSensor    pir;
 IrBeacon     ir;
 StopButton   stopBtn;
 Circadian    circ(light);
-Link         link;
+Link         stationLink;
 DrainServo   drain;
-Body body{drive, mover, light, soil, pir, ir, circ, link, drain};
+Body body{drive, mover, light, soil, pir, ir, circ, stationLink, drain};
 
 // ---------- 行為（陣列順序就是優先權） ----------
 WaterBehavior    waterB(body);
@@ -126,7 +126,7 @@ void printStatus() {
   say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f",
       soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
       pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio());
-  say("水站 Wi-Fi：%s | 排水：%s", link.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
+  say("水站 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
   say("%s | 今天日照 %.1f / %.1f 小時%s | msPerDeg=%.2f",
       circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
       circ.quotaMet() ? "（夠了）" : "", msPerDeg);
@@ -156,9 +156,9 @@ unsigned long ftmTestAt = 0;
 
 void checkFtmTest() {   // 指令 f 的結果（非阻塞）
   if (!ftmTestPending) return;
-  if (link.ftmDone()) {
+  if (stationLink.ftmDone()) {
     ftmTestPending = false;
-    if (link.ftmOk()) say("FTM：約 %.0f cm（已扣 FTM_OFFSET_CM）", link.ftmCm());
+    if (stationLink.ftmOk()) say("FTM：約 %.0f cm（已扣 FTM_OFFSET_CM）", stationLink.ftmCm());
     else say("FTM：量測失敗");
   } else if (millis() - ftmTestAt > FTM_TIMEOUT_MS) {
     ftmTestPending = false;
@@ -191,7 +191,7 @@ void handleSerial() {
         break;
       case 'f':
         if (ftmTestPending) break;
-        if (link.startFtm()) { ftmTestPending = true; ftmTestAt = millis(); say("FTM 量測中…"); }
+        if (stationLink.startFtm()) { ftmTestPending = true; ftmTestAt = millis(); say("FTM 量測中…"); }
         else say("FTM：還沒連上水站 Wi-Fi");
         break;
       case '[': msPerDeg = max(1.0f, msPerDeg - 0.2f); say("msPerDeg = %.2f", msPerDeg); break;
@@ -221,7 +221,7 @@ void setup() {
   dockSwitchBegin();
   circ.begin();
   drain.begin();
-  link.begin();
+  stationLink.begin();
 
   delay(300);
   say("PlantPet 開機！按 h 看指令");
