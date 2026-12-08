@@ -17,7 +17,7 @@ constexpr int PIN_LDR_LEFT  = 2;   // 左
 constexpr int PIN_LDR_BACK  = 4;   // 車尾（GPIO3 是開機腳，跳過）
 constexpr int PIN_LDR_RIGHT = 5;   // 右
 constexpr int PIN_SOIL      = 6;   // 電容式土壤濕度 AO
-// GPIO7–10：保留（例如之後量電池電壓）
+// GPIO7：第二顆 IR、GPIO8/9：IMU（見下面）；GPIO10：保留（例如之後量電池電壓）
 
 // TB6612FNG
 constexpr int PIN_PWMA = 11, PIN_AIN1 = 12, PIN_AIN2 = 13;   // 左輪
@@ -26,7 +26,8 @@ constexpr int PIN_STBY = 17;
 
 // 其他數位
 constexpr int PIN_PIR      = 18;   // HC-SR501 OUT
-constexpr int PIN_IR_RX    = 21;   // IR 接收頭（VS1838B 之類，收到 38kHz 時輸出 LOW）
+constexpr int PIN_IR_RX    = 21;   // IR 接收頭（VS1838B 之類，收到 38kHz 時輸出 LOW）；裝兩顆時這顆放左邊
+constexpr int PIN_IR_RX2   = -1;   // 第二顆 IR 接收頭（右邊，建議接 G7）。-1 = 只裝一顆
 constexpr int PIN_STOP_BTN = 0;    // 板子上的 BOOT 鍵：按一下＝緊急停止，再按＝恢復
 constexpr int PIN_DOCK_SW  = -1;   // 選配：車頭微動開關（接 GND，壓下=LOW）。-1 = 沒裝（水站會用 ESP-NOW 通知，通常不需要）
 constexpr int PIN_DRAIN_SERVO = 47; // 排水舵機訊號（SG90 等，舵機電源接 5V 不要接 3.3V）
@@ -154,6 +155,31 @@ constexpr unsigned long READY_RESEND_MS   = 500;
 constexpr unsigned long WATER_COOLDOWN_MS = 60000;
 constexpr unsigned long LEAVE_BACK_MS     = 700;
 constexpr unsigned long FORCED_WATER_MS   = 5000;  // 測試指令 k 時，到站後假裝喝 5 秒
+constexpr float         IR_STEER_DEG      = 12;    // 兩顆接收頭時：只有一邊看到就往那邊修這麼多
+
+// ---------------------------------------------------------------------
+//  里程計（N20 編碼器 + MPU6050）：記住水站在哪，口渴時先走回水站前面再用 IR
+//  校正步驟見 docs/water_station_nav.md
+// ---------------------------------------------------------------------
+constexpr bool  USE_ODOM = false;            // 硬體裝好、校正完再改 true
+constexpr int   PIN_ENC_L_A = 39, PIN_ENC_L_B = 40;   // 編碼器電源接 3.3V
+constexpr int   PIN_ENC_R_A = 41, PIN_ENC_R_B = 42;
+constexpr int   PIN_IMU_SDA = 8,  PIN_IMU_SCL = 9;    // MPU6050 平放、固定牢
+constexpr float ENC_COUNTS_PER_CM = 100;     // ← 要實測
+constexpr bool  INVERT_ENC_L = false;        // 往前推車時兩邊都要是正的
+constexpr bool  INVERT_ENC_R = false;
+constexpr float GYRO_SCALE = 1.0f;           // ← 轉 10 圈校正
+constexpr int   GYRO_SIGN  = 1;              // 左轉時角度要增加，相反就改 -1
+constexpr float GYRO_STILL_DPS = 3.0f;       // 停車且角速度小於這個 → 當作雜訊
+constexpr float LIFT_ACC_G    = 0.25f;       // 加速度偏離 1g 超過這個
+constexpr float LIFT_TILT_COS = 0.9f;        // 或傾斜超過約 25°
+constexpr unsigned long LIFT_CONFIRM_MS = 300;  // 持續這麼久 → 判定被拿起來
+constexpr float HOME_APPROACH_CM = 60;       // 先走到水站正前方這麼遠（要小於 IR 有效距離）
+constexpr float HOME_ARRIVE_CM   = 20;       // 離進場點這麼近就算到
+constexpr float HOME_HOP_CM      = 40;       // 每走這麼遠重新算一次方向
+constexpr float HOME_CM_PER_S    = 20;       // CRUISE_SPEED 的實際速度 ← 要實測
+constexpr unsigned long HOME_PAUSE_MS = 300;
+constexpr int   HOME_MAX_STEPS   = 40;
 
 // ---------------------------------------------------------------------
 //  跟水站通訊：車子連上水站的 Wi-Fi（水站是 AP + FTM 回應端），訊息用 ESP-NOW

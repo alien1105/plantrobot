@@ -22,7 +22,11 @@ plantpet/
   circadian.h    日照節律：判斷白天/晚上、累計今天日照時數
   comms.h        跟水站通訊：Wi-Fi FTM 測距、ESP-NOW 訊息
   behaviors.h    行為狀態機：找水、互動、找光、休息
+  odometry.h     里程計（編碼器 + MPU6050），預設關閉（USE_ODOM）
+  nav_math.h     里程計的純數學（可在電腦上測）
 ```
+
+尋水站的里程計、第二顆 IR、IR 距離排查與校正步驟：`docs/water_station_nav.md`。
 
 分層關係（上層只呼叫下層）：
 

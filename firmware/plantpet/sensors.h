@@ -99,32 +99,50 @@ private:
 //  IR 信標接收：每圈取樣，算「輸出為 LOW 的比例」
 //  水站發 38kHz 脈衝串（見 firmware/station_beacon），收到時比例約 0.3，沒收到約 0
 //  接收頭請套一個遮光筒（像 P-06b），只看前方窄窄的角度，轉圈才分得出方向
+//  裝兩顆（中間加隔板）時：channel 0 = 左、1 = 右，ratio() 取比較大的那顆
 // ---------------------------------------------------------------------
 class IrBeacon {
 public:
-  void begin() { pinMode(PIN_IR_RX, INPUT_PULLUP); winStart_ = millis(); }
+  void begin() {
+    pinMode(PIN_IR_RX, INPUT_PULLUP);
+    if (PIN_IR_RX2 >= 0) pinMode(PIN_IR_RX2, INPUT_PULLUP);
+    winStart_ = millis();
+  }
 
   void update() {
     samples_++;
-    if (digitalRead(PIN_IR_RX) == LOW) lows_++;
+    if (digitalRead(PIN_IR_RX) == LOW) lows_[0]++;
+    if (PIN_IR_RX2 >= 0 && digitalRead(PIN_IR_RX2) == LOW) lows_[1]++;
     if (millis() - winStart_ >= IR_WINDOW_MS) {
-      last_ = samples_ ? (float)lows_ / samples_ : 0.0f;
-      dwellSum_ += last_;
+      for (int c = 0; c < 2; c++) {
+        last_[c] = samples_ ? (float)lows_[c] / samples_ : 0.0f;
+        dwellSum_[c] += last_[c];
+        lows_[c] = 0;
+      }
       dwellN_++;
-      samples_ = lows_ = 0;
+      samples_ = 0;
       winStart_ = millis();
     }
   }
-  float ratio() const { return last_; }
-  bool seen() const { return last_ >= IR_SEEN_RATIO; }
+  float ratio() const { return max(last_[0], last_[1]); }
+  float ratio(int c) const { return last_[c]; }
 
   // 停在一個角度「聽」一段時間，取平均
-  void beginDwell() { dwellSum_ = 0; dwellN_ = 0; }
-  float dwellRatio() const { return dwellN_ ? dwellSum_ / dwellN_ : last_; }
+  void beginDwell() { dwellSum_[0] = dwellSum_[1] = 0; dwellN_ = 0; }
+  float dwellRatio(int c) const { return dwellN_ ? dwellSum_[c] / dwellN_ : last_[c]; }
+  float dwellRatio() const { return max(dwellRatio(0), dwellRatio(1)); }
+
+  // 只有一邊看到水站 → 要往那邊修幾度（正＝左）；兩邊一樣或只裝一顆 → 0
+  float steerDeg() const {
+    if (PIN_IR_RX2 < 0) return 0;
+    bool l = dwellRatio(0) >= IR_SEEN_RATIO, r = dwellRatio(1) >= IR_SEEN_RATIO;
+    if (l == r) return 0;
+    return l ? IR_STEER_DEG : -IR_STEER_DEG;
+  }
 
 private:
-  unsigned long samples_ = 0, lows_ = 0, winStart_ = 0;
-  float last_ = 0, dwellSum_ = 0;
+  unsigned long samples_ = 0, lows_[2] = {0, 0}, winStart_ = 0;
+  float last_[2] = {0, 0}, dwellSum_[2] = {0, 0};
   int dwellN_ = 0;
 };
 

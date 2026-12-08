@@ -11,6 +11,7 @@
  *   sensors.h    感測器
  *   circadian.h  日照節律：白天/晚上、今天曬了多久
  *   comms.h      跟水站通訊：Wi-Fi FTM 測距、ESP-NOW 訊息
+ *   odometry.h   里程計（編碼器 + IMU）：記住水站在哪
  *   behaviors.h  行為狀態機：找水／互動／找光／休息
  *   本檔         開機流程、模式、優先權仲裁、序列埠指令
  *
@@ -39,7 +40,8 @@ StopButton   stopBtn;
 Circadian    circ(light);
 Link         stationLink;
 DrainServo   drain;
-Body body{drive, mover, light, soil, pir, ir, circ, stationLink, drain};
+Odometry     odom(drive);
+Body body{drive, mover, light, soil, pir, ir, circ, stationLink, drain, odom};
 
 // ---------- 行為（陣列順序就是優先權） ----------
 WaterBehavior    waterB(body);
@@ -117,6 +119,24 @@ void autoStep() {
   active->step();
 }
 
+// ---------- 里程計 / IR 監看 ----------
+void printOdom() {
+  if (!odom.ready()) { say("里程計：沒啟用"); return; }
+  const Pose& p = odom.pose();
+  say("里程計：x=%.0f y=%.0f cm 朝向 %.0f° | 累積轉角 %.1f° | 編碼器 L=%ld R=%ld | 水站位置%s",
+      p.x, p.y, p.thDeg, odom.turnedDeg(), (long)encCountL, (long)encCountR,
+      odom.homeValid() ? "有效" : "未知");
+}
+
+bool irMonitor = false;
+void checkIrMonitor() {   // 指令 i：量 IR 有效距離用
+  static unsigned long last = 0;
+  if (!irMonitor || millis() - last < 300) return;
+  last = millis();
+  if (PIN_IR_RX2 >= 0) say("IR 左 %.2f 右 %.2f", ir.ratio(0), ir.ratio(1));
+  else say("IR %.2f", ir.ratio());
+}
+
 // ---------- 狀態列印 ----------
 void printStatus() {
   const LightReading& r = circ.reading();
@@ -127,6 +147,7 @@ void printStatus() {
       soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
       pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio());
   say("水站 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
+  printOdom();
   say("%s | 今天日照 %.1f / %.1f 小時%s | msPerDeg=%.2f",
       circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
       circ.quotaMet() ? "（夠了）" : "", msPerDeg);
@@ -147,6 +168,9 @@ void printHelp() {
     "  n         測試：切換白天 / 晚上\n"
     "  q         測試：今天日照 夠了 / 歸零\n"
     "  p         印出所有感測器狀態\n"
+    "  i         連續顯示 IR 收到比例（再按一次關掉）\n"
+    "  z         里程計：把現在位置當作水站（車頭朝水站）\n"
+    "  e         里程計：印出位置、轉角、編碼器計數\n"
     "  h         顯示這個說明\n"));
 }
 
@@ -200,6 +224,9 @@ void handleSerial() {
       case 'n': circ.debugToggleNight(); break;
       case 'q': circ.debugToggleQuota(); break;
       case 'p': printStatus(); break;
+      case 'i': irMonitor = !irMonitor; break;
+      case 'z': odom.setHome(); printOdom(); break;
+      case 'e': printOdom(); break;
       case 'h': printHelp(); break;
       default: break;   // 換行等字元忽略
     }
@@ -213,6 +240,7 @@ void setup() {
   randomSeed(esp_random());
 
   drive.begin();
+  odom.begin();       // 啟用時會花約 1 秒量零點，車子要放著不動
   light.begin();
   soil.begin();
   pir.begin();
@@ -230,11 +258,13 @@ void setup() {
 void loop() {
   // 底層每圈都要跑（馬達計時、加減速、IR 取樣、土壤平滑）
   mover.update();
+  odom.update();
   ir.update();
   soil.update();
   circ.update();
   drain.update();
   checkFtmTest();
+  checkIrMonitor();
 
   // 0. 停止指令最優先
   handleSerial();

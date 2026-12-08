@@ -13,6 +13,7 @@
 #include "sensors.h"
 #include "circadian.h"
 #include "comms.h"
+#include "odometry.h"
 
 // 所有行為共用的「身體」
 struct Body {
@@ -25,6 +26,7 @@ struct Body {
   Circadian&    circ;
   Link&         link;
   DrainServo&   drain;
+  Odometry&     odom;
 };
 
 // 前面有人？PIR 只在車子靜止夠久後才算數（車子自己動也會觸發 PIR）
@@ -156,6 +158,8 @@ private:
 
 // =====================================================================
 //  找水（口渴時不理人）
+//    0. 里程計記得水站在哪（停過站、沒被拿起來）→ 走到水站正前方、面向它，直接進 IR 階段
+//       那裡整圈都看不到 IR → 記憶作廢，改用下面的方式找
 //    1. FTM 階段：遠的時候只知道距離。走一段量一次：
 //       變近 → 繼續；變遠 → 掉頭；沒差 → 換個方向（像細菌找食物，有點呆但會到）
 //    2. IR 階段：近到 FTM_HANDOFF_CM → 原地轉圈掃 IR → 對準 → 一小步一小步靠近
@@ -192,9 +196,25 @@ public:
         say("找水：口渴了（濕度 %.0f%%）", b_.soil.percent());
         daze_.reset();
         scans_ = 0; ftmSteps_ = 0; prevDist_ = -1;
+        homeSteps_ = 0; fromHome_ = false;
         b_.link.clearAll();
-        if (USE_FTM && b_.link.connected()) { say("找水：先用 Wi-Fi 量距離"); startFtmRound(); }
+        if (b_.odom.homeValid()) { say("找水：我記得水站在哪，先走回去"); st_ = HOME_PLAN; }
+        else if (USE_FTM && b_.link.connected()) { say("找水：先用 Wi-Fi 量距離"); startFtmRound(); }
         else { say("找水：連不到水站 Wi-Fi，直接用 IR 找"); startFullScan(); }
+        break;
+
+      // ---------- 里程計回站 ----------
+      case HOME_PLAN:
+        if (!busy()) planHome();
+        break;
+      case HOME_TURN:
+        if (!busy()) { b_.mover.forward(homeHopMs_); st_ = HOME_HOP; }
+        break;
+      case HOME_HOP:
+        if (!busy()) { b_.mover.pause(HOME_PAUSE_MS); st_ = HOME_PLAN; }
+        break;
+      case HOME_FACE:
+        if (!busy()) startFineScan();
         break;
 
       // ---------- FTM 階段 ----------
@@ -244,6 +264,7 @@ public:
         if (!busy()) {
           if (b_.ir.dwellRatio() >= IR_SEEN_RATIO) {
             if (++hops_ > DOCK_MAX_HOPS) { say("找水：走好久還沒到，重新找"); startFullScan(); }
+            else if (b_.ir.steerDeg() != 0) { b_.mover.turnBy(b_.ir.steerDeg()); st_ = AIM; }
             else hop();
           } else {
             say("找水：咦，訊號不見了，左右看看");
@@ -312,6 +333,7 @@ private:
   // 注意：WATERING 之後的狀態要排在最後（step() 開頭用 st_ < WATERING 判斷）
   enum State {
     IDLE,
+    HOME_PLAN, HOME_TURN, HOME_HOP, HOME_FACE,
     FTM_REQ, FTM_WAIT, FTM_TURN, FTM_HOP,
     SCAN_PRETURN, SCAN_TURN, SCAN_DWELL, SPACE_OUT, AIM, HOP, CHECK,
     WANDER_TURN, WANDER_HOP, WANDER_THINK,
@@ -322,6 +344,29 @@ private:
     float p = b_.soil.percent();
     if (!thirsty_ && p < THIRSTY_PCT) thirsty_ = true;
     else if (thirsty_ && !forced_ && p >= SATISFIED_PCT) thirsty_ = false;
+  }
+
+  // ---- 里程計回站：朝進場點走一段、重新算（之後加避障繞路也不影響，位置一直有在記）----
+  void planHome() {
+    if (!b_.odom.homeValid()) { startFullScan(); return; }
+    Goal g = goalFrom(b_.odom.pose(), -HOME_APPROACH_CM, 0);
+    if (g.distCm <= HOME_ARRIVE_CM) {
+      say("找水：到水站前面了，轉過去看 IR");
+      fromHome_ = true;
+      b_.mover.turnBy(-b_.odom.pose().thDeg);
+      st_ = HOME_FACE;
+      return;
+    }
+    if (++homeSteps_ > HOME_MAX_STEPS) {
+      b_.odom.invalidate("走好久還沒到");
+      startFullScan();
+      return;
+    }
+    float cm = min(g.distCm, HOME_HOP_CM);
+    homeHopMs_ = constrain(cm * 1000.0f / HOME_CM_PER_S, 250.0f, 3000.0f);
+    say("找水：離水站前面 %.0f cm，轉 %.0f°", g.distCm, g.turnDeg);
+    b_.mover.turnBy(g.turnDeg + daze_.jitter());
+    st_ = HOME_TURN;
   }
 
   // ---- FTM ----
@@ -430,6 +475,7 @@ private:
 
     if (centerIdx < 0) {
       if (!circular_) { startFullScan(); return; }   // 細掃也沒有 → 整圈重找
+      if (fromHome_) { fromHome_ = false; b_.odom.invalidate("記得的位置看不到水站"); }
       // 整圈都沒看到：FTM 有誤差，可能其實還在 IR 範圍外 → 回去用 FTM 再靠近
       if (USE_FTM && b_.link.connected() && ftmSteps_ < FTM_MAX_STEPS) {
         say("找水：IR 看不到，可能還太遠，再用 Wi-Fi 靠近一點");
@@ -441,6 +487,7 @@ private:
       return;
     }
 
+    fromHome_ = false;                              // 看到了，代表記憶沒錯
     float center  = startOff_ + centerIdx * stepDeg_;
     float current = startOff_ + (n_ - 1) * stepDeg_;
     pendingTurn_  = normDeg(center - current) + daze_.jitter();
@@ -474,6 +521,7 @@ private:
   // ---- 到站 ----
   void startDocked() {
     b_.mover.hardStop();
+    b_.odom.setHome();                              // 停在站上 → 位置歸零
     b_.drain.open();
     b_.link.send(MSG_READY);
     lastReady_ = waterStart_ = millis();
@@ -494,7 +542,9 @@ private:
   int n_ = 0, i_ = 0, scans_ = 0, hops_ = 0, nSamp_ = 0, fails_ = 0, ftmSteps_ = 0;
   float stepDeg_ = 0, startOff_ = 0, pendingTurn_ = 0, prevDist_ = -1;
   unsigned long cooldownUntil_ = 0, waterStart_ = 0, drainStart_ = 0, lastReady_ = 0;
-  unsigned long ftmT0_ = 0, ftmHopMs_ = 0;
+  unsigned long ftmT0_ = 0, ftmHopMs_ = 0, homeHopMs_ = 0;
+  int homeSteps_ = 0;
+  bool fromHome_ = false;
 };
 
 // =====================================================================
