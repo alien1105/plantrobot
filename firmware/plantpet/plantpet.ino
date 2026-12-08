@@ -121,7 +121,8 @@ void autoStep() {
 
 // ---------- 里程計 / IR 監看 ----------
 void printOdom() {
-  if (!odom.ready()) { say("里程計：沒啟用"); return; }
+  if (!USE_ODOM) { say("里程計：沒啟用"); return; }
+  if (!odom.ready()) { say("里程計：IMU 沒就緒 | 編碼器 L=%ld R=%ld", (long)encCountL, (long)encCountR); return; }
   const Pose& p = odom.pose();
   say("里程計：x=%.0f y=%.0f cm 朝向 %.0f° | 累積轉角 %.1f° | 編碼器 L=%ld R=%ld | 水站位置%s",
       p.x, p.y, p.thDeg, odom.turnedDeg(), (long)encCountL, (long)encCountR,

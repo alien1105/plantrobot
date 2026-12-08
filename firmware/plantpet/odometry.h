@@ -75,11 +75,12 @@ public:
 
   // 現在就是水站停靠位置
   void setHome() {
+    encCountL = 0;
+    encCountR = 0;   // 沒接 IMU 也能歸零，單獨測編碼器用
+    lastL_ = lastR_ = 0;
     if (!ready_) return;
     pose_ = Pose{};
     turned_ = 0;
-    encCountL = encCountR = 0;
-    lastL_ = lastR_ = 0;
     homeValid_ = true;
   }
   void invalidate(const char* why) {

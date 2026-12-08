@@ -165,6 +165,7 @@ private:
 //    2. IR 階段：近到 FTM_HANDOFF_CM → 原地轉圈掃 IR → 對準 → 一小步一小步靠近
 //       跟丟 → 左右細掃；整圈都沒有 → FTM 可能量太近了，回去用 FTM 再靠近一點
 //       （FTM 也用完了才隨便換個地方找）
+//       前進很多步還沒壓到開關（卡住）→ 退後重新對準；重試幾次都不行就先放棄
 //    3. 到站：水站限位開關被壓 → 水站用 ESP-NOW 通知 → 停車、開排水、回 READY
 //    4. 澆水：喝飽（濕度夠）→ 叫水站停；或水站說澆完了
 //    5. 排水：等水流光 → 關排水 → 說 BYE → 後退離開
@@ -197,6 +198,7 @@ public:
         daze_.reset();
         scans_ = 0; ftmSteps_ = 0; prevDist_ = -1;
         homeSteps_ = 0; fromHome_ = false;
+        tryHops_ = 0; retries_ = 0;
         b_.link.clearAll();
         if (b_.odom.homeValid()) { say("找水：我記得水站在哪，先走回去"); st_ = HOME_PLAN; }
         else if (USE_FTM && b_.link.connected()) { say("找水：先用 Wi-Fi 量距離"); startFtmRound(); }
@@ -262,14 +264,24 @@ public:
         break;
       case CHECK:
         if (!busy()) {
-          if (b_.ir.dwellRatio() >= IR_SEEN_RATIO) {
-            if (++hops_ > DOCK_MAX_HOPS) { say("找水：走好久還沒到，重新找"); startFullScan(); }
-            else if (b_.ir.steerDeg() != 0) { b_.mover.turnBy(b_.ir.steerDeg()); st_ = AIM; }
+          if (tryHops_ >= DOCK_TRY_HOPS) {          // 有沒有看到 IR 都先退：卡著原地轉會轉不動
+            say("找水：好像卡住了，退後一點");
+            b_.mover.backward(DOCK_BACK_MS, SLOW_SPEED);
+            st_ = BACKOFF;
+          } else if (b_.ir.dwellRatio() >= IR_SEEN_RATIO) {
+            if (b_.ir.steerDeg() != 0) { b_.mover.turnBy(b_.ir.steerDeg()); st_ = AIM; }
             else hop();
           } else {
             say("找水：咦，訊號不見了，左右看看");
             startFineScan();
           }
+        }
+        break;
+      case BACKOFF:
+        if (!busy()) {
+          tryHops_ = 0;
+          if (++retries_ > DOCK_MAX_RETRIES) giveUp("進不了水站");   // 已經退出來了才放棄
+          else { say("找水：重新對準（第 %d 次）", retries_); startFineScan(); }
         }
         break;
       case WANDER_TURN:
@@ -335,7 +347,7 @@ private:
     IDLE,
     HOME_PLAN, HOME_TURN, HOME_HOP, HOME_FACE,
     FTM_REQ, FTM_WAIT, FTM_TURN, FTM_HOP,
-    SCAN_PRETURN, SCAN_TURN, SCAN_DWELL, SPACE_OUT, AIM, HOP, CHECK,
+    SCAN_PRETURN, SCAN_TURN, SCAN_DWELL, SPACE_OUT, AIM, HOP, CHECK, BACKOFF,
     WANDER_TURN, WANDER_HOP, WANDER_THINK,
     WATERING, DRAINING, LEAVE
   } st_ = IDLE;
@@ -422,9 +434,9 @@ private:
 
   // ---- IR 掃描 ----
   void startFullScan() {
-    if (++scans_ > IR_MAX_SCANS) { giveUp(); return; }
+    if (++scans_ > IR_MAX_SCANS) { giveUp("找不到水站"); return; }
     n_ = 360 / IR_SCAN_STEP_DEG; stepDeg_ = IR_SCAN_STEP_DEG;
-    startOff_ = 0; circular_ = true; i_ = 0; hops_ = 0;
+    startOff_ = 0; circular_ = true; i_ = 0; tryHops_ = 0;
     if (scans_ == 1) say("找水：轉圈圈找 IR 信標");
     startDwell();
   }
@@ -502,7 +514,7 @@ private:
     }
   }
 
-  void hop() { b_.mover.forward(APPROACH_HOP_MS, SLOW_SPEED); st_ = HOP; }
+  void hop() { tryHops_++; b_.mover.forward(APPROACH_HOP_MS, SLOW_SPEED); st_ = HOP; }
 
   void wander() {
     float a = randf(45, 135) * (random(2) ? 1 : -1);
@@ -511,8 +523,8 @@ private:
     st_ = WANDER_TURN;
   }
 
-  void giveUp() {
-    say("找水：找不到水站，先休息 %lu 秒", WATER_COOLDOWN_MS / 1000);
+  void giveUp(const char* why) {
+    say("找水：%s，先休息 %lu 秒", why, WATER_COOLDOWN_MS / 1000);
     cooldownUntil_ = millis() + WATER_COOLDOWN_MS;
     b_.mover.stop();
     st_ = IDLE;
@@ -539,7 +551,7 @@ private:
   bool thirsty_ = false, forced_ = false, circular_ = true;
   float ratio_[24] = {0};
   float samp_[FTM_SAMPLES] = {0};
-  int n_ = 0, i_ = 0, scans_ = 0, hops_ = 0, nSamp_ = 0, fails_ = 0, ftmSteps_ = 0;
+  int n_ = 0, i_ = 0, scans_ = 0, tryHops_ = 0, retries_ = 0, nSamp_ = 0, fails_ = 0, ftmSteps_ = 0;
   float stepDeg_ = 0, startOff_ = 0, pendingTurn_ = 0, prevDist_ = -1;
   unsigned long cooldownUntil_ = 0, waterStart_ = 0, drainStart_ = 0, lastReady_ = 0;
   unsigned long ftmT0_ = 0, ftmHopMs_ = 0, homeHopMs_ = 0;

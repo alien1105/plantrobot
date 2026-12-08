@@ -148,7 +148,11 @@ constexpr unsigned long IR_DWELL_MS    = 300;    // 每格停多久聽訊號
 constexpr int           IR_MAX_SCANS   = 4;      // 轉幾圈都找不到就放棄
 constexpr unsigned long APPROACH_HOP_MS   = 500;   // IR 階段朝水站每次走多久
 constexpr unsigned long APPROACH_PAUSE_MS = 600;   // 每步停下來聽 IR 多久（找水不理人，不用等 PIR）
-constexpr int           DOCK_MAX_HOPS   = 40;
+// 進站卡住（例如斜斜頂在 V 型開口）：前進這麼多步還沒壓到開關 → 退後、重新對準再進
+// 離很遠時觸發也沒關係，只是退一小段再對準一次
+constexpr int           DOCK_TRY_HOPS    = 15;     // ← 依實測：IR 開始進場到壓到開關的步數，再多幾步
+constexpr unsigned long DOCK_BACK_MS     = 1500;   // 退後多久（目標約 30 cm）← 要實測
+constexpr int           DOCK_MAX_RETRIES = 3;      // 重試幾次還進不去就放棄，晚點再來
 constexpr unsigned long WANDER_HOP_MS   = 800;
 constexpr unsigned long WATER_TIMEOUT_MS  = 120000;  // 到站後等這麼久還沒澆完 → 放棄
 constexpr unsigned long READY_RESEND_MS   = 500;
