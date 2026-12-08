@@ -73,12 +73,16 @@ constexpr unsigned long SPACEOUT_MAX_MS = 1800;
 //  PIR 視角很廣（約 110°），想要只看前方，可以在鏡頭兩側加擋片。
 // ---------------------------------------------------------------------
 constexpr unsigned long PIR_WARMUP_MS = 30000;  // 開機暖機，這段時間車子不動
-constexpr unsigned long PIR_STILL_MS  = 4000;   // 停超過這麼久，PIR 的訊號才算數
+// 實測（12/8）：有人瞬間觸發；人離開後 6–8 秒才變回 low；約 50 cm 內、左右約 30° 偵測得到
+//              車子移動時前面有人也會觸發 → 決定：走路中看到人也直接互動
+// 0 = 不用等車子停下來，隨時看 PIR（人離開要 6–8 秒才 low → 由互動完的 20 秒冷卻處理）
+// 已確認（12/8）：前面沒人時，車子自己移動不會觸發 PIR
+constexpr unsigned long PIR_STILL_MS  = 0;      // 停超過這麼久，PIR 的訊號才算數
 // 找光時的「想一想」：平常短暫停一下讀光感；每走 PIR_LOOK_EVERY 步才長停一次，順便看看有沒有人
 // → 不會走太慢，也不會完全看不到人（找水時不理人，所以只用短停）
 constexpr unsigned long SHORT_THINK_MS = 1200;
-constexpr unsigned long LOOK_PAUSE_MS  = PIR_STILL_MS + 800;   // 長停：最後 0.8 秒 PIR 可信
-constexpr int           PIR_LOOK_EVERY = 3;
+constexpr unsigned long LOOK_PAUSE_MS  = SHORT_THINK_MS + PIR_STILL_MS;   // 長停：PIR 需要等的話會多停一點
+constexpr int           PIR_LOOK_EVERY = 1;   // PIR 隨時都在看，所以每步都用一樣的停頓
 
 // 跟人互動（找水時不理人）
 constexpr unsigned long INTERACT_LOOK_MS     = 1500;   // 打完招呼「看著你」多久
@@ -127,10 +131,10 @@ constexpr unsigned long LIGHT_RESUME_MS   = 60000;   // 被打斷後 1 分鐘內
 // ---------------------------------------------------------------------
 //  土壤濕度（電容式：越乾數值越高）
 // ---------------------------------------------------------------------
-// 暫定（12/7 實測，3.3V 供電）：空氣中 2477、插在水裡 1435
-// 有土之後改用「乾盆土」和「剛澆透的盆土」的 raw 值，範圍會更貼近實際
-constexpr int   SOIL_RAW_DRY  = 2477;  // 0%
-constexpr int   SOIL_RAW_WET  = 1435;  // 100%
+// 實測（3.3V 供電）：空氣中 2477、插在水裡 1435；乾土 2470–2510、濕土 2000–2050（12/8）
+// 用盆土的範圍：0% = 乾土、100% = 濕土 → 口渴 30% 約 raw 2350、喝飽 60% 約 raw 2210
+constexpr int   SOIL_RAW_DRY  = 2490;  // 0%
+constexpr int   SOIL_RAW_WET  = 2025;  // 100%
 constexpr float THIRSTY_PCT   = 30;    // 低於這個就口渴
 constexpr float SATISFIED_PCT = 60;    // 高於這個就喝飽
 constexpr unsigned long SOIL_POLL_MS = 500;
