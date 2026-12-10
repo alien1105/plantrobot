@@ -223,6 +223,7 @@ public:
       case SCAN_DWELL:
         if (!busy()) {
           ratio_[i_++] = b_.ir.dwellRatio();
+          level_ = max(level_, b_.ir.dwellLevel());   // 掃描時任一格聽到的最弱級 = 大概多近
           if (i_ < n_) { b_.mover.turnBy(stepDeg_); st_ = SCAN_TURN; }
           else evaluateScan();
         }
@@ -243,6 +244,9 @@ public:
       case CHECK:
         if (!busy()) {
           if (b_.ir.dwellRatio() >= IR_SEEN_RATIO) {
+            int lv = b_.ir.dwellLevel();
+            if (lv > level_) say("找水：收到 IR 第 %d 級，越來越近了，放慢", lv);
+            level_ = lv;
             if (++hops_ > DOCK_MAX_HOPS) { say("找水：走好久還沒到，重新找"); startFullScan(); }
             else hop();
           } else {
@@ -379,13 +383,13 @@ private:
   void startFullScan() {
     if (++scans_ > IR_MAX_SCANS) { giveUp(); return; }
     n_ = 360 / IR_SCAN_STEP_DEG; stepDeg_ = IR_SCAN_STEP_DEG;
-    startOff_ = 0; circular_ = true; i_ = 0; hops_ = 0;
+    startOff_ = 0; circular_ = true; i_ = 0; hops_ = 0; level_ = -1;
     if (scans_ == 1) say("找水：轉圈圈找 IR 信標");
     startDwell();
   }
   void startFineScan() {
     n_ = 2 * IR_FINE_RANGE_DEG / IR_FINE_STEP_DEG + 1; stepDeg_ = IR_FINE_STEP_DEG;
-    startOff_ = -IR_FINE_RANGE_DEG; circular_ = false; i_ = 0;
+    startOff_ = -IR_FINE_RANGE_DEG; circular_ = false; i_ = 0; level_ = -1;
     b_.mover.turnBy(startOff_);
     st_ = SCAN_PRETURN;
   }
@@ -455,7 +459,8 @@ private:
     }
   }
 
-  void hop() { b_.mover.forward(APPROACH_HOP_MS, SLOW_SPEED); st_ = HOP; }
+  // 越近（收到越弱的 IR 級）走越慢；沒收到分級（舊水站）就用 L0 的速度
+  void hop() { b_.mover.forward(APPROACH_HOP_MS, APPROACH_SPEED[max(level_, 0)]); st_ = HOP; }
 
   void wander() {
     float a = randf(45, 135) * (random(2) ? 1 : -1);
@@ -492,6 +497,7 @@ private:
   float ratio_[24] = {0};
   float samp_[FTM_SAMPLES] = {0};
   int n_ = 0, i_ = 0, scans_ = 0, hops_ = 0, nSamp_ = 0, fails_ = 0, ftmSteps_ = 0;
+  int level_ = -1;   // 最近聽到的 IR 最弱級（-1 = 沒有），決定靠近時的速度
   float stepDeg_ = 0, startOff_ = 0, pendingTurn_ = 0, prevDist_ = -1;
   unsigned long cooldownUntil_ = 0, waterStart_ = 0, drainStart_ = 0, lastReady_ = 0;
   unsigned long ftmT0_ = 0, ftmHopMs_ = 0;

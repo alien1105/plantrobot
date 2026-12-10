@@ -149,6 +149,14 @@ constexpr int           IR_FINE_STEP_DEG  = 15;  // 跟丟時左右細掃
 constexpr int           IR_FINE_RANGE_DEG = 60;
 constexpr unsigned long IR_DWELL_MS    = 300;    // 每格停多久聽訊號
 constexpr int           IR_MAX_SCANS   = 4;      // 轉幾圈都找不到就放棄
+// IR 分級：水站（firmware/water_station）依序發 L3→L0 四級，越弱的級脈衝越長
+// 量接收頭 LOW 的寬度 → 知道收到哪一級；越近收得到越弱的級 → 走越慢
+// IR_LEVEL_MARK_US 要跟水站 config.h 一樣；舊水站（只發 600 µs）會被當成 L0，速度不變
+constexpr int           IR_LEVELS = 4;
+constexpr uint16_t      IR_LEVEL_MARK_US[IR_LEVELS] = {600, 900, 1200, 1500};
+constexpr uint16_t      IR_LEVEL_TOL_US   = 150;   // 寬度誤差多少內算那一級
+constexpr uint16_t      IR_LEVEL_MIN_HITS = 2;     // 一次停下來聽，至少收到幾個才算（濾雜訊）
+constexpr int           APPROACH_SPEED[IR_LEVELS] = {SLOW_SPEED, 60, 45, 30};  // 依收到的最弱級【待實測：30 還推得動嗎】
 constexpr unsigned long APPROACH_HOP_MS   = 500;   // IR 階段朝水站每次走多久
 constexpr unsigned long APPROACH_PAUSE_MS = 600;   // 每步停下來聽 IR 多久（找水不理人，不用等 PIR）
 constexpr int           DOCK_MAX_HOPS   = 40;

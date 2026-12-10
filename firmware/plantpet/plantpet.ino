@@ -123,9 +123,10 @@ void printStatus() {
   say("模式=%s 行為=%s 輪子 L=%d R=%d", modeName(mode), active ? active->name() : "-", drive.left(), drive.right());
   say("光 前%.0f 左%.0f 後%.0f 右%.0f | 平均 %.0f（目標 %.0f~%.0f）方向 %.0f° 對比 %.2f",
       r.v[0], r.v[1], r.v[2], r.v[3], r.avg, LIGHT_LOW, LIGHT_HIGH, r.dirDeg, r.contrast);
-  say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f",
+  say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f 最弱級 %d",
       soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
-      pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio());
+      pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio(), ir.dwellLevel());
+  ir.beginDwell();   // 「最弱級」= 上次按 p 到這次之間聽到的，校正各級距離用
   say("水站 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
   say("%s | 今天日照 %.1f / %.1f 小時%s | msPerDeg=%.2f",
       circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,

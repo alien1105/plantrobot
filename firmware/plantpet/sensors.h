@@ -100,9 +100,25 @@ private:
 //  水站發 38kHz 脈衝串（見 firmware/station_beacon），收到時比例約 0.3，沒收到約 0
 //  接收頭請套一個遮光筒（像 P-06b），只看前方窄窄的角度，轉圈才分得出方向
 // ---------------------------------------------------------------------
+// 中斷：量每個 LOW 的寬度，對到哪一級就記一次
+// 放在 class 外：IRAM_ATTR 不能用在 header 裡的 inline 函式（連結會出錯）
+static volatile uint16_t irLevelHits[IR_LEVELS] = {};
+static volatile uint32_t irFellAt = 0;
+static void IRAM_ATTR irOnEdge() {
+  uint32_t now = micros();
+  if (digitalRead(PIN_IR_RX) == LOW) { irFellAt = now; return; }
+  uint32_t w = now - irFellAt;
+  for (int k = 0; k < IR_LEVELS; k++)
+    if (w + IR_LEVEL_TOL_US >= IR_LEVEL_MARK_US[k] && w <= IR_LEVEL_MARK_US[k] + IR_LEVEL_TOL_US) { irLevelHits[k]++; return; }
+}
+
 class IrBeacon {
 public:
-  void begin() { pinMode(PIN_IR_RX, INPUT_PULLUP); winStart_ = millis(); }
+  void begin() {
+    pinMode(PIN_IR_RX, INPUT_PULLUP);
+    winStart_ = millis();
+    attachInterrupt(digitalPinToInterrupt(PIN_IR_RX), irOnEdge, CHANGE);
+  }
 
   void update() {
     samples_++;
@@ -119,8 +135,17 @@ public:
   bool seen() const { return last_ >= IR_SEEN_RATIO; }
 
   // 停在一個角度「聽」一段時間，取平均
-  void beginDwell() { dwellSum_ = 0; dwellN_ = 0; }
+  void beginDwell() {
+    dwellSum_ = 0; dwellN_ = 0;
+    for (int k = 0; k < IR_LEVELS; k++) irLevelHits[k] = 0;
+  }
   float dwellRatio() const { return dwellN_ ? dwellSum_ / dwellN_ : last_; }
+
+  // 這次停下來聽到的最弱一級：0 = 只收到最強的（遠）… 3 = 最弱的也收到（很近）；-1 = 都沒收到
+  int dwellLevel() const {
+    for (int k = IR_LEVELS - 1; k >= 0; k--) if (irLevelHits[k] >= IR_LEVEL_MIN_HITS) return k;
+    return -1;
+  }
 
 private:
   unsigned long samples_ = 0, lows_ = 0, winStart_ = 0;
