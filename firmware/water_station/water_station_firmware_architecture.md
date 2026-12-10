@@ -38,7 +38,7 @@
     │  Endstop 連續壓住 300 ms
     ▼
  [DOCKED] 送 DOCKED 給車子 → 車子停馬達、回 ACK
-    │  收到 ACK（2 s 沒收到就重送，3 次都沒回 → FAULT）
+    │  收到 ACK（500 ms 沒收到就重送，3 次都沒回 → FAULT）
     ▼
  [WATERING] 水泵開 WATER_MS
     │  時間到 → 水泵關
@@ -56,8 +56,12 @@
     ▼
  [IDLE]
 
- [FAULT] 水泵關、狀態燈快閃，30 s 後回 IDLE
+ [FAULT] 水泵關、狀態燈快閃，30 s 後：
+         - 這一趟還沒開過水泵（例如 ACK 逾時）→ 回 IDLE，車子還壓著就重送 DOCKED
+         - 已經開過水泵 → 等車子離開才回 IDLE，避免同一趟澆兩次
 ```
+
+DOCKED 到 DRAINING 之間只要 Endstop 放開（車子提早離開），都會關水泵、進 FAULT。
 
 **IR 什麼時候發**：除了 DOCKED 到 RELEASING 這段，其他時間都一直發。到站後關掉，比較省電，也不會干擾。
 
@@ -84,13 +88,13 @@ water_station/
 
 TSOP38238 有自動增益控制（AGC），**連續的 38 kHz 會被它當成雜訊壓掉**，一定要分段發。
 
-- **建議**：用 IRremote 每 100 ms 發一個 NEC 碼（`address = STATION_ID`、`command = 0x01`）。車子解碼後確認是自己的水站，不會被其他遙控器干擾。
-- **最簡單**：LEDC 38 kHz，發 600 µs、停 600 µs，重複 10 次，再停 50 ms。車上只看 OUT 有沒有被拉低。
+- **v1 採用**：LEDC 38 kHz，發 600 µs、停 600 µs，重複 10 次，再停 50 ms。用 `micros()` 計時，不會卡住程式。車上只看 OUT 有沒有被拉低，分不出是哪個水站。
+- **之後要分辨水站時**：改用 IRremote 每 100 ms 發一個 NEC 碼（`address = STATION_ID`、`command = 0x01`）。每次發送會卡住程式約 68 ms。
 
 ### 3.2 `dock_sensor`
 
-- 去彈跳 50 ms。
-- 「到站」= 連續壓住 300 ms；「離站」= 連續放開 300 ms。
+- 「到站」= 連續壓住 300 ms；「離站」= 連續放開 300 ms（已包含 50 ms 去彈跳）。
+- 原始電位一變就從序列埠印出 `[dock] raw pin = HIGH/LOW`，用來實測觸發電位。
 - 觸發電位寫在 `ENDSTOP_ACTIVE_LEVEL`，實測後設定。
 
 ### 3.3 `pump`
@@ -99,6 +103,7 @@ TSOP38238 有自動增益控制（AGC），**連續的 38 kHz 會被它當成雜
 - **硬上限 `PUMP_MAX_MS`**：不管誰叫它開，時間到一定關。
 - `setup()` 第一行就把 Gate 設成 LOW。
 - 先用時間控制水量。水泵確定後量出每秒幾 mL，再換算。**【待定】**
+- 序列埠測試指令（115200，結尾要有換行）：`p 3000` 開水泵 3 秒（仍受 `PUMP_MAX_MS` 限制），`s` 立刻關。**這個指令不檢查車子有沒有到站。**
 
 ### 3.4 `link`（ESP-NOW）
 
@@ -151,8 +156,10 @@ struct Msg {
 #define DRAIN_SEC             8        // 交接文件建議開閥 5–10 s
 #define DRAIN_TIMEOUT_MS      30000
 #define FAULT_RESET_MS        30000
-uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S3 的 MAC
+const uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S3 的 MAC
 ```
+
+水站開機時會從序列埠印出自己的 MAC（`[station] MAC ...`），把它填到車子的程式裡。
 
 ---
 

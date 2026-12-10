@@ -10,6 +10,7 @@ static const char *NAMES[] = {"IDLE", "DOCKED", "WATERING", "SOAKING", "DRAINING
 
 static StationState state = ST_IDLE;
 static uint32_t     enteredAt = 0;
+static bool         watered = false;  // 這一趟開過水泵了：FAULT 後要等車子離開，避免澆兩次
 
 static void go(StationState s) {
   Serial.printf("[fsm] %s -> %s\n", NAMES[state], NAMES[s]);
@@ -17,6 +18,7 @@ static void go(StationState s) {
   enteredAt = millis();
   irEnable(s == ST_IDLE || s == ST_FAULT);  // 到站到離站之間關 IR
   if (s == ST_FAULT) pumpStop();
+  if (s == ST_IDLE) watered = false;
 }
 
 void fsmBegin() { go(ST_IDLE); }
@@ -37,7 +39,7 @@ void fsmUpdate() {
       break;
 
     case ST_DOCKED:  // 安全規則 1：壓住 + 車子回 ACK 才開水泵
-      if (linkStatus() == LINK_ACKED)       { pumpStart(WATER_MS); go(ST_WATERING); }
+      if (linkStatus() == LINK_ACKED)       { pumpStart(WATER_MS); watered = true; go(ST_WATERING); }
       else if (linkStatus() == LINK_FAILED) go(ST_FAULT);
       break;
 
@@ -57,8 +59,8 @@ void fsmUpdate() {
       if (!docked) go(ST_IDLE);
       break;
 
-    case ST_FAULT:
-      if (elapsed >= FAULT_RESET_MS) go(ST_IDLE);
+    case ST_FAULT:  // 還沒澆水（例如 ACK 逾時）→ 回 IDLE 重試；澆過了 → 等車子離開
+      if (elapsed >= FAULT_RESET_MS && (!watered || !docked)) go(ST_IDLE);
       break;
   }
 }

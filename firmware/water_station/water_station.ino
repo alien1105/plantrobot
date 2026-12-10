@@ -21,9 +21,26 @@ static void ledUpdate() {
   digitalWrite(LED_PIN, on);
 }
 
+// 序列埠測試指令（量流量用）：「p 3000」開水泵 3 秒（仍受 PUMP_MAX_MS 限制）、「s」立刻關
+// 注意：手動指令不檢查是否到站
+static void serialUpdate() {
+  if (!Serial.available()) return;
+  String cmd = Serial.readStringUntil('\n');
+  cmd.trim();
+  if (cmd.startsWith("p ")) {
+    uint32_t ms = cmd.substring(2).toInt();
+    pumpStart(ms);
+    Serial.printf("[pump] on %lu ms\n", (unsigned long)min(ms, (uint32_t)PUMP_MAX_MS));
+  } else if (cmd == "s") {
+    pumpStop();
+    Serial.println("[pump] off");
+  }
+}
+
 void setup() {
   pumpBegin();  // 第一件事：水泵 Gate 拉 LOW
   Serial.begin(115200);
+  Serial.setTimeout(20);  // readStringUntil 不要卡住 loop()
   pinMode(LED_PIN, OUTPUT);
   irBegin();
   dockBegin();
@@ -39,4 +56,5 @@ void loop() {
   linkUpdate();
   fsmUpdate();
   ledUpdate();
+  serialUpdate();
 }

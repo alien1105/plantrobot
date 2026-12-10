@@ -11,8 +11,13 @@ void dockBegin() {
 }
 
 void dockUpdate() {
-  bool raw = digitalRead(ENDSTOP_PIN) == ENDSTOP_ACTIVE_LEVEL;
-  if (raw != lastRaw) { lastRaw = raw; rawSince = millis(); }
+  int level = digitalRead(ENDSTOP_PIN);
+  bool raw = level == ENDSTOP_ACTIVE_LEVEL;
+  if (raw != lastRaw) {
+    lastRaw = raw;
+    rawSince = millis();
+    Serial.printf("[dock] raw pin = %s\n", level ? "HIGH" : "LOW");  // 實測觸發電位用；彈跳時會連印幾行
+  }
   if (raw != docked && millis() - rawSince >= DOCK_CONFIRM_MS) docked = raw;
 }
 
