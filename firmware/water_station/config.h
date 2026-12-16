@@ -2,11 +2,21 @@
 #include <Arduino.h>
 
 #define STATION_ID            1
-#define IR_PIN                18
-#define ENDSTOP_PIN           27
-#define PUMP_PIN              26
-#define LED_PIN               2
-#define ENDSTOP_ACTIVE_LEVEL  LOW      // 實測後確認
+// ---- 腳位：ESP32-S3（照 2026-12-17 電路圖）----
+// 避開：0、3、45、46（開機 strapping）、19/20（USB）、26–37（flash／PSRAM）
+// 若板子是 GOOUUU ESP32-S3-CAM：GPIO4–13 被相機佔用，這三支要改（例如 14、21、47）
+#define IR_PIN                4        // 38kHz IR 模組 S
+#define ENDSTOP_PIN           5        // 限位開關訊號（電路圖：10k/20k 分壓，壓下 ≈ 3.3V）
+#define PUMP_PIN              6        // IRLZ44N Gate（10k 下拉到 GND）
+
+// 狀態燈：S3 開發板的板載燈是 RGB（WS2812），核心 3.x 可以直接 digitalWrite(LED_BUILTIN)
+#ifdef LED_BUILTIN
+#define LED_PIN               LED_BUILTIN
+#else
+#define LED_PIN               2        // 板子沒有板載燈時，外接 LED（串 330Ω）
+#endif
+
+#define ENDSTOP_ACTIVE_LEVEL  HIGH     // 電路圖接法：壓下 = HIGH。改用 Endstop 板當訊號時要實測
 #define DOCK_CONFIRM_MS       300
 #define ACK_TIMEOUT_MS        500
 #define ACK_RETRY             3
