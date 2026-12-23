@@ -97,25 +97,35 @@ private:
 
 // ---------------------------------------------------------------------
 //  IR 信標接收：每圈取樣，算「輸出為 LOW 的比例」
+//  車頭兩顆並排、朝同方向：各自算比例，取比較高的那顆（任一顆收到就算看到）
 //  水站發 38kHz 脈衝串（見 firmware/station_beacon），收到時比例約 0.3，沒收到約 0
 //  接收頭請套一個遮光筒（像 P-06b），只看前方窄窄的角度，轉圈才分得出方向
 // ---------------------------------------------------------------------
 class IrBeacon {
 public:
-  void begin() { pinMode(PIN_IR_RX, INPUT_PULLUP); winStart_ = millis(); }
+  void begin() {
+    pinMode(PIN_IR_RX, INPUT_PULLUP);
+    if (PIN_IR_RX2 >= 0) pinMode(PIN_IR_RX2, INPUT_PULLUP);
+    winStart_ = millis();
+  }
 
   void update() {
     samples_++;
-    if (digitalRead(PIN_IR_RX) == LOW) lows_++;
+    if (digitalRead(PIN_IR_RX) == LOW) lows1_++;
+    if (PIN_IR_RX2 >= 0 && digitalRead(PIN_IR_RX2) == LOW) lows2_++;
     if (millis() - winStart_ >= IR_WINDOW_MS) {
-      last_ = samples_ ? (float)lows_ / samples_ : 0.0f;
+      r1_ = samples_ ? (float)lows1_ / samples_ : 0.0f;
+      r2_ = samples_ ? (float)lows2_ / samples_ : 0.0f;
+      last_ = max(r1_, r2_);
       dwellSum_ += last_;
       dwellN_++;
-      samples_ = lows_ = 0;
+      samples_ = lows1_ = lows2_ = 0;
       winStart_ = millis();
     }
   }
   float ratio() const { return last_; }
+  float ratio1() const { return r1_; }   // 個別看兩顆，除錯用
+  float ratio2() const { return r2_; }
   bool seen() const { return last_ >= IR_SEEN_RATIO; }
 
   // 停在一個角度「聽」一段時間，取平均
@@ -123,8 +133,8 @@ public:
   float dwellRatio() const { return dwellN_ ? dwellSum_ / dwellN_ : last_; }
 
 private:
-  unsigned long samples_ = 0, lows_ = 0, winStart_ = 0;
-  float last_ = 0, dwellSum_ = 0;
+  unsigned long samples_ = 0, lows1_ = 0, lows2_ = 0, winStart_ = 0;
+  float last_ = 0, r1_ = 0, r2_ = 0, dwellSum_ = 0;
   int dwellN_ = 0;
 };
 

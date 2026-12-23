@@ -17,16 +17,17 @@ constexpr int PIN_LDR_LEFT  = 2;   // 左
 constexpr int PIN_LDR_BACK  = 4;   // 車尾（GPIO3 是開機腳，跳過）
 constexpr int PIN_LDR_RIGHT = 5;   // 右
 constexpr int PIN_SOIL      = 6;   // 電容式土壤濕度 AO
-// GPIO7–10：保留（例如之後量電池電壓）
+// GPIO8–10：保留（例如之後量電池電壓）；GPIO7 給第二顆 IR 接收頭
 
 // TB6612FNG
 constexpr int PIN_PWMA = 11, PIN_AIN1 = 12, PIN_AIN2 = 13;   // 左輪
 constexpr int PIN_PWMB = 14, PIN_BIN1 = 15, PIN_BIN2 = 16;   // 右輪
 constexpr int PIN_STBY = 17;
-
+  
 // 其他數位
 constexpr int PIN_PIR      = 18;   // HC-SR501 OUT
-constexpr int PIN_IR_RX    = 21;   // IR 接收頭（VS1838B 之類，收到 38kHz 時輸出 LOW）
+constexpr int PIN_IR_RX    = 21;   // IR 接收頭 1：車頭右邊（VS1838B 之類，收到 38kHz 時輸出 LOW；VCC 接 3.3V）
+constexpr int PIN_IR_RX2   = 7;    // IR 接收頭 2：車頭左邊，跟第 1 顆並排、朝同方向，互相備援（-1 = 沒裝）
 constexpr int PIN_STOP_BTN = 0;    // 板子上的 BOOT 鍵：按一下＝緊急停止，再按＝恢復
 constexpr int PIN_DOCK_SW  = -1;   // 選配：車頭微動開關（接 GND，壓下=LOW）。-1 = 沒裝（水站會用 ESP-NOW 通知，通常不需要）
 constexpr int PIN_DRAIN_SERVO = 47; // 排水舵機訊號（SG90 等，舵機電源接 5V 不要接 3.3V）
