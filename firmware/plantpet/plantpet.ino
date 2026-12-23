@@ -27,6 +27,7 @@
 #include "motion.h"
 #include "sensors.h"
 #include "behaviors.h"
+#include <ArduinoOTA.h>
 
 // ---------- 硬體物件 ----------
 Drive        drive;
@@ -127,7 +128,7 @@ void printStatus() {
       soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
       pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio(), ir.dwellLevel());
   ir.beginDwell();   // 「最弱級」= 上次按 p 到這次之間聽到的，校正各級距離用
-  say("水站 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
+  say("熱點 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
   say("%s | 今天日照 %.1f / %.1f 小時%s | msPerDeg=%.2f",
       circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
       circ.quotaMet() ? "（夠了）" : "", msPerDeg);
@@ -224,11 +225,19 @@ void setup() {
   drain.begin();
   stationLink.begin();
 
+  // OTA：上傳中 loop() 會停住（馬達計時也停）→ 開始前先緊急停止、關排水；失敗的話停在 ESTOP，按 g 恢復
+  ArduinoOTA.setHostname(OTA_HOSTNAME);
+  ArduinoOTA.setPassword(OTA_PASS);
+  ArduinoOTA.onStart([] { emergencyStop("OTA 更新"); drain.close(); });
+  ArduinoOTA.onError([](ota_error_t e) { say("OTA 失敗（%u）", e); });
+  ArduinoOTA.begin();
+
   delay(300);
   say("PlantPet 開機！按 h 看指令");
 }
 
 void loop() {
+  ArduinoOTA.handle();
   // 底層每圈都要跑（馬達計時、加減速、IR 取樣、土壤平滑）
   mover.update();
   ir.update();

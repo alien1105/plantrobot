@@ -27,6 +27,14 @@
 #define DRAIN_TIMEOUT_MS      30000
 #define FAULT_RESET_MS        30000
 
+// Wi-Fi：水站和車子都連電腦熱點（要跟 plantpet/config.h 的 WIFI_SSID / WIFI_PASS 一樣）
+// 連同一個熱點 → 同一個頻道 → ESP-NOW 才收得到；OTA 也走這個網路
+// 熱點要設成 2.4 GHz（ESP32 不支援 5 GHz）
+#define WIFI_SSID     "allen"
+#define WIFI_PASS     "20041105"
+#define OTA_HOSTNAME  "plantpet-station"
+#define OTA_PASS      "plantpet-ota"   // Arduino IDE 上傳時會問
+
 // IR 分級信標：每級用不同的 duty（=強度）和脈衝長度（車子靠低電位寬度分辨是哪一級）
 // 車子那邊的 IR_LEVEL_MARK_US 要跟這裡一樣（firmware/plantpet/config.h）
 #define IR_LEVELS 4

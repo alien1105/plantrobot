@@ -156,6 +156,13 @@ PIR 偵測到人時隨機做一種招呼：開心扭一扭＋點點頭，或歪�
 
 BOOT 鍵：按一下緊急停止，再按一下恢復。
 
+## OTA（無線更新程式）
+
+車子和水站都連**電腦熱點**（`config.h` 的 `WIFI_SSID` / `WIFI_PASS`，熱點要設 2.4 GHz），ESP-NOW 和 OTA 都靠它。
+第一次用 USB 燒，之後可以無線更新：Arduino IDE 連接埠選網路埠（名稱 = `config.h` 的 `OTA_HOSTNAME`），上傳密碼是 `OTA_PASS`。
+上傳開始時車子會緊急停止、關排水；更新完自動重開機，失敗的話停在緊急停止，按 `g` 恢復。
+連熱點之後 FTM 會量到電腦的距離，所以 `USE_FTM` 預設關掉，找水直接從 IR 階段開始。詳見 `firmware/water_station/water_station_firmware_architecture.md` 的 5.1 節。
+
 ## 第一次使用：校正步驟
 
 開機後 PIR 會暖機 30 秒，這段時間車子不會動。

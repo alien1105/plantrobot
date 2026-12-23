@@ -1,7 +1,8 @@
 #pragma once
 // =====================================================================
 //  跟水站通訊
-//    - Wi-Fi：車子當 STA 連上水站的 AP（水站開 FTM 回應），用來量距離
+//    - Wi-Fi：車子和水站都當 STA 連電腦熱點（同頻道 ESP-NOW 才通；OTA 也走這裡）
+//      FTM 會量到熱點的距離，所以 config.h 的 USE_FTM 預設關掉
 //    - ESP-NOW：互傳短訊息（到站、可以澆水、停止、澆完、離開）
 //  ESP-NOW 收到訊息是在 Wi-Fi 的工作執行緒，所以只設旗標，主迴圈再用 take() 拿
 // =====================================================================
@@ -30,8 +31,12 @@ public:
   void begin() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+    WiFi.setSleep(false);   // 省電模式會漏收 ESP-NOW
     WiFi.onEvent(onFtmReport, ARDUINO_EVENT_WIFI_FTM_REPORT);
-    WiFi.begin(STATION_SSID, STATION_PASS);
+    WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
+      say("通訊：連上熱點，IP %s", WiFi.localIP().toString().c_str());
+    }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
 
     if (esp_now_init() != ESP_OK) { say("通訊：ESP-NOW 初始化失敗"); return; }
     esp_now_peer_info_t peer = {};

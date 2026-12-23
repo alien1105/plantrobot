@@ -31,11 +31,19 @@ static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len
 }
 
 bool linkBegin() {
+  // 連電腦熱點：車子也連同一個 → 同頻道，ESP-NOW 才通；沒連上時 ESP-NOW 可能收不到
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);  // 省電模式會漏收 ESP-NOW
+  WiFi.setAutoReconnect(true);
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
+    Serial.printf("[wifi] 連上熱點，IP %s\n", WiFi.localIP().toString().c_str());
+  }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
   if (esp_now_init() != ESP_OK) return false;
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, CAR_MAC, 6);
-  peer.channel = 0;
+  peer.channel = 0;      // 跟著熱點的頻道
+  peer.ifidx = WIFI_IF_STA;
   peer.encrypt = false;
   if (esp_now_add_peer(&peer) != ESP_OK) return false;
   esp_now_register_recv_cb(onRecv);

@@ -5,6 +5,7 @@
  * 全部非阻塞：loop() 裡不要 delay()，不然 IR 信標會斷。
  */
 #include <WiFi.h>
+#include <ArduinoOTA.h>
 #include "config.h"
 #include "pump.h"
 #include "ir_beacon.h"
@@ -46,10 +47,20 @@ void setup() {
   dockBegin();
   if (!linkBegin()) Serial.println("[link] ESP-NOW init failed");  // 失敗時每次到站都會 ACK 逾時 → FAULT
   Serial.printf("[station] MAC %s\n", WiFi.macAddress().c_str());  // 填到車子的程式裡
+
+  // OTA：水站連上電腦熱點後，Arduino IDE 選網路埠 plantpet-station（或序列埠印出的 IP）上傳
+  // 上傳中 loop() 會停住、水泵計時也停 → 開始前先關水泵和 IR；更新完會自動重開機
+  ArduinoOTA.setHostname(OTA_HOSTNAME);
+  ArduinoOTA.setPassword(OTA_PASS);
+  ArduinoOTA.onStart([] { pumpStop(); irEnable(false); Serial.println("[ota] 開始更新，水泵已關"); });
+  ArduinoOTA.onError([](ota_error_t e) { Serial.printf("[ota] 失敗 %u\n", e); });
+  ArduinoOTA.begin();
+
   fsmBegin();
 }
 
 void loop() {
+  ArduinoOTA.handle();
   irUpdate();
   dockUpdate();
   pumpUpdate();

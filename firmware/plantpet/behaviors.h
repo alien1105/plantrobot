@@ -194,7 +194,7 @@ public:
         scans_ = 0; ftmSteps_ = 0; prevDist_ = -1;
         b_.link.clearAll();
         if (USE_FTM && b_.link.connected()) { say("找水：先用 Wi-Fi 量距離"); startFtmRound(); }
-        else { say("找水：連不到水站 Wi-Fi，直接用 IR 找"); startFullScan(); }
+        else { say("找水：不用 Wi-Fi 測距，直接用 IR 找"); startFullScan(); }
         break;
 
       // ---------- FTM 階段 ----------

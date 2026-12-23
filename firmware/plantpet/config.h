@@ -168,19 +168,23 @@ constexpr unsigned long LEAVE_BACK_MS     = 700;
 constexpr unsigned long FORCED_WATER_MS   = 5000;  // 測試指令 k 時，到站後假裝喝 5 秒
 
 // ---------------------------------------------------------------------
-//  跟水站通訊：車子連上水站的 Wi-Fi（水站是 AP + FTM 回應端），訊息用 ESP-NOW
-//  station.ino 裡的名稱、密碼、頻道要一樣
+//  跟水站通訊：車子和水站都連電腦熱點（同一個熱點 → 同頻道），訊息用 ESP-NOW
+//  water_station/config.h 的 WIFI_SSID / WIFI_PASS 要一樣；熱點要設成 2.4 GHz
 // ---------------------------------------------------------------------
-constexpr const char* STATION_SSID = "PlantPet-Station";
-constexpr const char* STATION_PASS = "plantpet123";
+constexpr const char* WIFI_SSID    = "allen";
+constexpr const char* WIFI_PASS    = "20041105";
 constexpr int         LINK_REPEAT  = 3;           // 重要訊息連送 3 次，防掉包
+// OTA：車子連上熱點後，Arduino IDE 選網路埠（名稱 = OTA_HOSTNAME）上傳
+constexpr const char* OTA_HOSTNAME = "allen";
+constexpr const char* OTA_PASS     = "20041105";  // Arduino IDE 上傳時會問
 
 // ---------------------------------------------------------------------
 //  FTM（Wi-Fi 測距）：遠的時候只知道「距離」不知道方向
 //  → 走一段、量一次：變近就繼續、變遠就掉頭、沒差就換個方向（像細菌找食物）
 //  → 近到 FTM_HANDOFF_CM 以內，交給 IR 對準
 // ---------------------------------------------------------------------
-constexpr bool          USE_FTM          = true;
+// 關掉：FTM 量的是到「連上的 AP」的距離，現在 AP 是電腦熱點，不是水站
+constexpr bool          USE_FTM          = false;
 constexpr uint8_t       FTM_FRAMES       = 16;    // 每次量測的封包數（16 或 24 較穩）
 constexpr uint16_t      FTM_BURST_PERIOD = 2;     // 單位 100ms
 constexpr int           FTM_SAMPLES      = 5;     // 量 5 次取中位數
