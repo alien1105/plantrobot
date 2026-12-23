@@ -12,6 +12,7 @@
 #include "dock_sensor.h"
 #include "link.h"
 #include "station_fsm.h"
+#include "web.h"
 
 static void ledUpdate() {
   StationState s = fsmState();
@@ -55,6 +56,7 @@ void setup() {
   ArduinoOTA.onStart([] { pumpStop(); irEnable(false); Serial.println("[ota] 開始更新，水泵已關"); });
   ArduinoOTA.onError([](ota_error_t e) { Serial.printf("[ota] 失敗 %u\n", e); });
   ArduinoOTA.begin();
+  webBegin();   // 狀態網頁 http://plantpet-station.local
 
   fsmBegin();
 }
@@ -68,4 +70,5 @@ void loop() {
   fsmUpdate();
   ledUpdate();
   serialUpdate();
+  webUpdate();
 }

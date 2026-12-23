@@ -117,13 +117,10 @@ class IrBeacon {
 public:
   void begin() {
     pinMode(PIN_IR_RX, INPUT_PULLUP);
-<<<<<<< HEAD
     if (PIN_IR_RX2 >= 0) pinMode(PIN_IR_RX2, INPUT_PULLUP);
     winStart_ = millis();
-=======
-    winStart_ = millis();
+    // shortcut: 分級只看第 1 顆；第 1 顆被擋住時 dwellLevel() 會是 -1（速度照 L0），要的話第 2 顆也掛一個中斷
     attachInterrupt(digitalPinToInterrupt(PIN_IR_RX), irOnEdge, CHANGE);
->>>>>>> 1f8d5a6220224bcb8162190def085a03480dc0e7
   }
 
   void update() {

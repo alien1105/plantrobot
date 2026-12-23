@@ -66,3 +66,4 @@ void fsmUpdate() {
 }
 
 StationState fsmState() { return state; }
+const char  *fsmStateName() { return NAMES[state]; }

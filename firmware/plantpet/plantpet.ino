@@ -28,6 +28,7 @@
 #include "sensors.h"
 #include "behaviors.h"
 #include <ArduinoOTA.h>
+#include <WebServer.h>
 
 // ---------- 硬體物件 ----------
 Drive        drive;
@@ -124,20 +125,59 @@ void printStatus() {
   say("模式=%s 行為=%s 輪子 L=%d R=%d", modeName(mode), active ? active->name() : "-", drive.left(), drive.right());
   say("光 前%.0f 左%.0f 後%.0f 右%.0f | 平均 %.0f（目標 %.0f~%.0f）方向 %.0f° 對比 %.2f",
       r.v[0], r.v[1], r.v[2], r.v[3], r.avg, LIGHT_LOW, LIGHT_HIGH, r.dirDeg, r.contrast);
-<<<<<<< HEAD
-  say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f（1:%.2f 2:%.2f）",
+  say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f（1:%.2f 2:%.2f）最弱級 %d",
       soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
-      pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio(), ir.ratio1(), ir.ratio2());
-=======
-  say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f 最弱級 %d",
-      soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
-      pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(), ir.ratio(), ir.dwellLevel());
+      pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(),
+      ir.ratio(), ir.ratio1(), ir.ratio2(), ir.dwellLevel());
   ir.beginDwell();   // 「最弱級」= 上次按 p 到這次之間聽到的，校正各級距離用
->>>>>>> 1f8d5a6220224bcb8162190def085a03480dc0e7
-  say("水站 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
+  say("熱點 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
   say("%s | 今天日照 %.1f / %.1f 小時%s | msPerDeg=%.2f",
       circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
       circ.quotaMet() ? "（夠了）" : "", msPerDeg);
+}
+
+// ---------- 狀態網頁：瀏覽器開 http://<OTA_HOSTNAME>.local 或序列埠印出的 IP ----------
+// / 給網頁，/status 給 JSON，網頁每 2 秒抓一次；只讀，不能控制車子
+WebServer web(80);
+
+// 跟水站 web.cpp 的網頁一樣：把 /status 的每個欄位列成表格
+const char WEB_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlantPet</title>
+<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:1rem auto;padding:0 1rem}
+table{border-collapse:collapse;width:100%}td{padding:.4rem .5rem;border-bottom:1px solid #ddd}
+td:first-child{color:#555;width:40%}#err{color:#b00}</style></head>
+<body><h1 id="t">PlantPet</h1><table id="s"></table><p id="err"></p>
+<script>
+async function tick(){
+  try{
+    const j=await (await fetch('/status')).json();
+    document.getElementById('t').textContent=j['裝置'];
+    const s=document.getElementById('s');s.textContent='';
+    for(const k in j){const r=s.insertRow();r.insertCell().textContent=k;r.insertCell().textContent=j[k];}
+    document.getElementById('err').textContent='';
+  }catch(e){document.getElementById('err').textContent='連不上，重試中…';}
+}
+tick();setInterval(tick,2000);
+</script></body></html>)HTML";
+
+void webStatus() {
+  const LightReading& r = circ.reading();
+  char buf[900];
+  snprintf(buf, sizeof buf,
+    "{\"裝置\":\"車子\",\"模式\":\"%s\",\"行為\":\"%s\",\"輪子\":\"L %d / R %d\","
+    "\"亮度\":\"%.0f（目標 %.0f~%.0f）\",\"最亮方向\":\"%.0f°\",\"光感 前/左/後/右\":\"%.0f / %.0f / %.0f / %.0f\","
+    "\"土壤\":\"%.0f%%（raw %d）\",\"口渴\":\"%s\",\"PIR\":\"%s%s\","
+    "\"IR 比例\":\"%.2f（1:%.2f 2:%.2f）\",\"IR 最弱級\":\"%d\",\"排水\":\"%s\","
+    "\"晝夜\":\"%s\",\"今天日照\":\"%.1f / %.1f 小時\",\"Wi-Fi\":\"%d dBm\",\"開機\":\"%lu 秒\"}",
+    modeName(mode), active ? active->name() : "-", drive.left(), drive.right(),
+    r.avg, LIGHT_LOW, LIGHT_HIGH, r.dirDeg, r.v[0], r.v[1], r.v[2], r.v[3],
+    soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
+    pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "（暖機中）",
+    ir.ratio(), ir.ratio1(), ir.ratio2(), ir.dwellLevel(), drain.isOpen() ? "開" : "關",
+    circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
+    WiFi.RSSI(), millis() / 1000);
+  web.send(200, "application/json; charset=utf-8", buf);
 }
 
 void printHelp() {
@@ -238,12 +278,17 @@ void setup() {
   ArduinoOTA.onError([](ota_error_t e) { say("OTA 失敗（%u）", e); });
   ArduinoOTA.begin();
 
+  web.on("/", [] { web.send_P(200, "text/html; charset=utf-8", WEB_PAGE); });
+  web.on("/status", webStatus);
+  web.begin();
+
   delay(300);
   say("PlantPet 開機！按 h 看指令");
 }
 
 void loop() {
   ArduinoOTA.handle();
+  web.handleClient();
   // 底層每圈都要跑（馬達計時、加減速、IR 取樣、土壤平滑）
   mover.update();
   ir.update();

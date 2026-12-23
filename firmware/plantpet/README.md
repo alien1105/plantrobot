@@ -163,6 +163,10 @@ BOOT 鍵：按一下緊急停止，再按一下恢復。
 上傳開始時車子會緊急停止、關排水；更新完自動重開機，失敗的話停在緊急停止，按 `g` 恢復。
 連熱點之後 FTM 會量到電腦的距離，所以 `USE_FTM` 預設關掉，找水直接從 IR 階段開始。詳見 `firmware/water_station/water_station_firmware_architecture.md` 的 5.1 節。
 
+## 狀態網頁
+
+電腦連著熱點，瀏覽器開 `http://<OTA_HOSTNAME>.local`（或序列埠印出的 IP），每 2 秒更新一次，內容跟序列埠 `p` 一樣，只能看不能控制。水站的是 `http://plantpet-station.local`。
+
 ## 第一次使用：校正步驟
 
 開機後 PIR 會暖機 30 秒，這段時間車子不會動。

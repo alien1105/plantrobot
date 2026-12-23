@@ -5,3 +5,4 @@ enum StationState { ST_IDLE, ST_DOCKED, ST_WATERING, ST_SOAKING, ST_DRAINING, ST
 void         fsmBegin();
 void         fsmUpdate();
 StationState fsmState();
+const char  *fsmStateName();
