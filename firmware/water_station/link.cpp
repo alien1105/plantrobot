@@ -1,0 +1,67 @@
+#include "link.h"
+#include "config.h"
+#include <WiFi.h>
+#include <esp_now.h>
+
+static Msg      pending;
+static uint8_t  tries = 0;
+static uint32_t sentAt = 0;
+static uint16_t nextSeq = 1;
+static volatile LinkStatus status = LINK_IDLE;
+static volatile bool       drainDone = false;
+static volatile int32_t    lastCarSeq = -1;   // 車子重送同一個 seq 時只回 ACK
+
+static void rawSend(const Msg &m) { esp_now_send(CAR_MAC, (const uint8_t *)&m, sizeof m); }
+
+// 在 WiFi task 跑：只設旗標，不做事
+static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+  if (len != sizeof(Msg) || memcmp(info->src_addr, CAR_MAC, 6) != 0) return;
+  Msg m;
+  memcpy(&m, data, sizeof m);
+  if (m.station_id != STATION_ID) return;
+
+  if (m.type == MSG_ACK) {
+    if (status == LINK_PENDING && m.seq == pending.seq) status = LINK_ACKED;
+    return;
+  }
+  rawSend(Msg{STATION_ID, MSG_ACK, m.seq, 0});
+  if (m.seq == lastCarSeq) return;
+  lastCarSeq = m.seq;
+  if (m.type == MSG_DRAIN_DONE) drainDone = true;
+}
+
+bool linkBegin() {
+  WiFi.mode(WIFI_STA);
+  if (esp_now_init() != ESP_OK) return false;
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, CAR_MAC, 6);
+  peer.channel = 0;
+  peer.encrypt = false;
+  if (esp_now_add_peer(&peer) != ESP_OK) return false;
+  esp_now_register_recv_cb(onRecv);
+  return true;
+}
+
+void linkSend(uint8_t type, uint16_t arg) {
+  pending = Msg{STATION_ID, type, nextSeq++, arg};
+  tries = 1;
+  sentAt = millis();
+  status = LINK_PENDING;
+  rawSend(pending);
+}
+
+void linkUpdate() {
+  if (status != LINK_PENDING || millis() - sentAt < ACK_TIMEOUT_MS) return;
+  if (tries >= ACK_RETRY) { status = LINK_FAILED; return; }
+  tries++;
+  sentAt = millis();
+  rawSend(pending);
+}
+
+LinkStatus linkStatus() { return status; }
+
+bool linkTakeDrainDone() {
+  if (!drainDone) return false;
+  drainDone = false;
+  return true;
+}
