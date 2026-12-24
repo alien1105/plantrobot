@@ -12,10 +12,10 @@
 //  避開：0/3/45/46（開機腳）、19/20（USB）、26–37（Flash/PSRAM）、43/44（UART0）
 // ---------------------------------------------------------------------
 // 類比（ADC1）
-constexpr int PIN_LDR_FRONT = 1;   // 光敏電阻 AO：車頭
-constexpr int PIN_LDR_LEFT  = 2;   // 左
-constexpr int PIN_LDR_BACK  = 4;   // 車尾（GPIO3 是開機腳，跳過）
-constexpr int PIN_LDR_RIGHT = 5;   // 右
+constexpr int PIN_LDR_FL    = 1;   // 光敏電阻 AO：左前（+45°）
+constexpr int PIN_LDR_RL    = 2;   // 左後（+135°）
+constexpr int PIN_LDR_RR    = 4;   // 右後（-135°）（GPIO3 是開機腳，跳過）
+constexpr int PIN_LDR_FR    = 5;   // 右前（-45°）
 constexpr int PIN_SOIL      = 6;   // 電容式土壤濕度 AO
 // GPIO8–10：保留（例如之後量電池電壓）；GPIO7 給第二顆 IR 接收頭
 
@@ -112,7 +112,7 @@ constexpr float         CIRCADIAN_TIME_SCALE = 1.0f;       // 測試用：設 60
 // ---------------------------------------------------------------------
 //  光（數值已反轉：0 = 全暗、4095 = 很亮）
 // ---------------------------------------------------------------------
-constexpr float LDR_GAIN[4] = {1.0f, 1.0f, 1.0f, 1.0f};  // 前 左 後 右，四顆不一致時校正
+constexpr float LDR_GAIN[4] = {1.0f, 1.0f, 1.0f, 1.0f};  // 左前 左後 右後 右前，四顆不一致時校正
 constexpr int   LIGHT_OVERSAMPLE = 8;
 // 室內：室內燈約 545 → 太暗，會去找檯燈/手電筒；靠近手電筒約 1500–2200 → 剛好
 // 窗邊：白天實測後填（LOW＝窗邊無直射、HIGH＝接近陽光直射）
@@ -150,14 +150,6 @@ constexpr int           IR_FINE_STEP_DEG  = 15;  // 跟丟時左右細掃
 constexpr int           IR_FINE_RANGE_DEG = 60;
 constexpr unsigned long IR_DWELL_MS    = 300;    // 每格停多久聽訊號
 constexpr int           IR_MAX_SCANS   = 4;      // 轉幾圈都找不到就放棄
-// IR 分級：水站（firmware/water_station）依序發 L3→L0 四級，越弱的級脈衝越長
-// 量接收頭 LOW 的寬度 → 知道收到哪一級；越近收得到越弱的級 → 走越慢
-// IR_LEVEL_MARK_US 要跟水站 config.h 一樣；舊水站（只發 600 µs）會被當成 L0，速度不變
-constexpr int           IR_LEVELS = 4;
-constexpr uint16_t      IR_LEVEL_MARK_US[IR_LEVELS] = {600, 900, 1200, 1500};
-constexpr uint16_t      IR_LEVEL_TOL_US   = 150;   // 寬度誤差多少內算那一級
-constexpr uint16_t      IR_LEVEL_MIN_HITS = 2;     // 一次停下來聽，至少收到幾個才算（濾雜訊）
-constexpr int           APPROACH_SPEED[IR_LEVELS] = {SLOW_SPEED, 60, 45, 30};  // 依收到的最弱級【待實測：30 還推得動嗎】
 constexpr unsigned long APPROACH_HOP_MS   = 500;   // IR 階段朝水站每次走多久
 constexpr unsigned long APPROACH_PAUSE_MS = 600;   // 每步停下來聽 IR 多久（找水不理人，不用等 PIR）
 constexpr int           DOCK_MAX_HOPS   = 40;
@@ -174,6 +166,9 @@ constexpr unsigned long FORCED_WATER_MS   = 5000;  // 測試指令 k 時，到�
 // ---------------------------------------------------------------------
 constexpr const char* WIFI_SSID    = "allen";
 constexpr const char* WIFI_PASS    = "20041105";
+// 固定 IP（Windows 熱點網段 192.168.137.x，電腦是 .1）；水站 config.h 的 CAR_STATUS_URL 要跟這個一樣
+const IPAddress CAR_IP(192, 168, 137, 51);
+const IPAddress HOTSPOT_GW(192, 168, 137, 1);
 constexpr int         LINK_REPEAT  = 3;           // 重要訊息連送 3 次，防掉包
 // OTA：車子連上熱點後，Arduino IDE 選網路埠（名稱 = OTA_HOSTNAME）上傳
 constexpr const char* OTA_HOSTNAME = "allen";

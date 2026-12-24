@@ -1,48 +1,37 @@
-// 分級信標，一個 frame（約 43 ms）：
-//   L3 ×3 → L2 ×3 → L1 ×3 → L0 ×12 → 停 12 ms
-//   每個脈衝 = 38 kHz 發 IR_LEVEL_MARK_US[k]、停 600 µs（TSOP AGC 會壓掉連續載波，所以要分段）
-// 弱的先發：剛停完 12 ms，TSOP 的增益最高，最容易收到弱訊號。
-// 強度靠 duty 調：duty 越小，38 kHz 基頻越弱（約 ∝ sin(π·duty)）。
-// 車子越靠近，收得到的級數越弱 → 依收到的最弱一級減速。
-// shortcut: 用 micros() 在 loop() 裡切換，loop 卡超過約 150 µs 時脈衝會變長、被車子判錯級；不準時改用硬體 timer 中斷
+// 信標：全功率 38 kHz（50% duty），發 600 µs、停 600 µs ×20，再停 12 ms（一輪約 36 ms）
+// 跟 firmware/station_beacon 一樣的格式，車子收到時「收到比例」約 0.33
+// TSOP 的 AGC 會壓掉連續載波，所以要分段發
+// shortcut: 用 micros() 在 loop() 裡切換，loop 卡住時脈衝會變長；車子只看比例，影響不大
 #include "ir_beacon.h"
 #include "config.h"
 
-static const uint32_t SPACE_US = 600, GAP_US = 12000;
+static const uint32_t MARK_US = 600, SPACE_US = 600, GAP_US = 12000;
+static const uint8_t  PULSES  = 20;
 
 static bool     enabled = false;
-static int8_t   lvl     = IR_LEVELS - 1;  // 目前在發哪一級；-1 = frame 尾的長停
-static uint8_t  pulse   = 0;
-static bool     mark    = true;
+static uint8_t  step    = 0;      // 0..2*PULSES-1：偶數=發、奇數=停；2*PULSES=長停
 static uint32_t stepAt  = 0;
 
-static void output() { ledcWrite(IR_PIN, lvl >= 0 && mark ? IR_LEVEL_DUTY[lvl] : 0); }
-
-static uint32_t stepLen() { return lvl < 0 ? GAP_US : mark ? IR_LEVEL_MARK_US[lvl] : SPACE_US; }
-
-static void advance() {
-  if (lvl < 0)    { lvl = IR_LEVELS - 1; pulse = 0; mark = true; return; }
-  if (mark)       { mark = false; return; }
-  mark = true;
-  if (++pulse >= IR_LEVEL_PULSES[lvl]) { pulse = 0; lvl--; }
-}
+static void carrier(bool on) { ledcWrite(IR_PIN, on ? 128 : 0); }
 
 void irBegin() {
   ledcAttach(IR_PIN, 38000, 8);
-  ledcWrite(IR_PIN, 0);
+  carrier(false);
 }
 
 void irEnable(bool on) {
   if (on == enabled) return;
   enabled = on;
-  lvl = IR_LEVELS - 1; pulse = 0; mark = true;
+  step = 0;
   stepAt = micros();
-  if (on) output(); else ledcWrite(IR_PIN, 0);
+  carrier(on);
 }
 
 void irUpdate() {
-  if (!enabled || micros() - stepAt < stepLen()) return;
-  stepAt += stepLen();
-  advance();
-  output();
+  if (!enabled) return;
+  uint32_t len = step == 2 * PULSES ? GAP_US : (step % 2 ? SPACE_US : MARK_US);
+  if (micros() - stepAt < len) return;
+  stepAt += len;
+  step = step == 2 * PULSES ? 0 : step + 1;
+  carrier(step < 2 * PULSES && step % 2 == 0);
 }

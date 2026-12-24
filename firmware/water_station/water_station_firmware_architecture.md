@@ -88,26 +88,11 @@ water_station/
 
 TSOP38238 有自動增益控制（AGC），**連續的 38 kHz 會被它當成雜訊壓掉**，一定要分段發。
 
-- **v1 採用：分級信標**（LEDC 38 kHz，用 `micros()` 計時，不會卡住程式）。一個 frame 約 43 ms：
-
-  | 順序 | 等級 | duty（強度） | 每個脈衝 | 次數 |
-  |---|---|---|---|---|
-  | 1 | L3（最弱） | 3/256 | 發 1500 µs、停 600 µs | 3 |
-  | 2 | L2 | 12/256 | 發 1200 µs、停 600 µs | 3 |
-  | 3 | L1 | 40/256 | 發 900 µs、停 600 µs | 3 |
-  | 4 | L0（最強） | 128/256 | 發 600 µs、停 600 µs | 12 |
-  | 5 | 停 | — | 12 ms | — |
-
-  - duty 越小，38 kHz 的強度越弱，所以**越靠近水站，才收得到越弱的等級**。
-  - 弱的先發：剛停完 12 ms 時 TSOP 的增益最高，最容易收到弱訊號。
-  - L0 發比較多次：遠處只收到 L0 時，「收到比例」約 0.17，仍高於車子的 `IR_SEEN_RATIO`（0.08）。
-  - 參數在 `config.h` 的 `IR_LEVEL_DUTY / IR_LEVEL_MARK_US / IR_LEVEL_PULSES`。**【待實測：各級在幾 cm 內收得到】**
-- **車子那邊**（`firmware/plantpet`）：
-  - `sensors.h` 用中斷量接收頭每個 LOW 的寬度，±150 µs 內就算那一級。一次停下來聽到的最弱級（至少收到 2 個）就是 `dwellLevel()`。
-  - `behaviors.h` 在 IR 階段每走一步，速度依最弱級查 `APPROACH_SPEED = {80, 60, 45, 30}`（L0→L3）。**【待實測：速度 30 推不推得動】**
-  - 序列埠 `p` 會印出「最弱級」（上次按 `p` 之後聽到的），可以拿來量各級距離。
-  - 舊水站只發 600 µs 脈衝，會被當成 L0，速度跟以前一樣。
-  - IR_LEVEL_MARK_US 兩邊要一致。
+- **v1 採用：全功率信標**（LEDC 38 kHz、50% duty，用 `micros()` 計時，不會卡住程式）。
+  - 格式：發 600 µs、停 600 µs，重複 20 次，再停 12 ms，一輪約 36 ms。跟 `firmware/station_beacon` 一樣。
+  - 車上只看接收頭 OUT 是 LOW 的比例，收到時約 0.33，高於 `IR_SEEN_RATIO`（0.08）就算看到。
+  - 兩顆接收頭取比例比較高的那顆。靠近水站時用固定速度 `SLOW_SPEED`。
+  - 之前試過分級信標（越近收得到越弱的等級、車子就減速），已經拿掉。
 - **之後要分辨水站時**：改用 IRremote 每 100 ms 發一個 NEC 碼（`address = STATION_ID`、`command = 0x01`）。每次發送會卡住程式約 68 ms。
 
 ### 3.2 `dock_sensor`
@@ -165,7 +150,7 @@ struct Msg {
 #define ENDSTOP_PIN           27
 #define PUMP_PIN              26
 #define LED_PIN               2
-#define ENDSTOP_ACTIVE_LEVEL  LOW      // 實測後確認
+#define ENDSTOP_ACTIVE_LEVEL  LOW      // 實測：壓下 = LOW
 #define DOCK_CONFIRM_MS       300
 #define ACK_TIMEOUT_MS        500
 #define ACK_RETRY             3
@@ -200,8 +185,11 @@ const uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S
 
 ## 5.2 狀態網頁
 
-- 電腦連著熱點，用瀏覽器開：水站 `http://plantpet-station.local`，車子 `http://<車子的 OTA_HOSTNAME>.local`。打不開 `.local` 的話，就改用序列埠印出的 IP。
-- 網頁每 2 秒更新一次，只能看、不能控制。
+- 用開熱點的電腦打開瀏覽器，輸入 **`http://192.168.137.50`**，同一頁會一起顯示水站和車子。
+- IP 是固定的：水站 `192.168.137.50`，車子 `192.168.137.51`。Windows 熱點的網段是 192.168.137.x，電腦本身是 `.1`。
+  - 要改 IP 的話，水站改 `config.h` 的 `STATION_IP` / `CAR_STATUS_URL`，車子改 `config.h` 的 `CAR_IP`，兩邊要對得上。
+- 車子自己的網頁 `http://192.168.137.51` 也還在，只顯示車子。
+- 網頁每 2 秒更新一次，只能看、不能控制。車子沒連上時，車子那一欄會顯示「連不上，重試中…」。
   - 水站顯示：狀態機、車子到站沒、水泵、ESP-NOW、Wi-Fi 訊號、開機時間。
   - 車子顯示：和序列埠 `p` 印出的內容一樣。
 - 程式在水站的 `web.cpp`，以及車子的 `plantpet.ino`（`webStatus()`）。
@@ -229,4 +217,4 @@ const uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S
 - WiFi FTM 遠距離測距（水站要換成 ESP32-C3／S3）。
 - 車子主動送「要水」、IR 只在需要時才開。
 - 水桶水位、廢水瓶滿水偵測（2 L 瓶躺著只能裝約 0.6 L）。
-- 靠近時改用弱的等級判斷方向（近處 L0 會被牆面反射，到處都收得到）。
+- IR 近距離降功率（近處全功率 IR 會被牆面反射，到處都收得到）。

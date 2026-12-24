@@ -16,7 +16,7 @@
 #define LED_PIN               2        // 板子沒有板載燈時，外接 LED（串 330Ω）
 #endif
 
-#define ENDSTOP_ACTIVE_LEVEL  HIGH     // 電路圖接法：壓下 = HIGH。改用 Endstop 板當訊號時要實測
+#define ENDSTOP_ACTIVE_LEVEL  LOW      // 實測：壓下 = LOW（原本照電路圖寫 HIGH，是反的）
 #define DOCK_CONFIRM_MS       300
 #define ACK_TIMEOUT_MS        500
 #define ACK_RETRY             3
@@ -32,15 +32,14 @@
 // 熱點要設成 2.4 GHz（ESP32 不支援 5 GHz）
 #define WIFI_SSID     "allen"
 #define WIFI_PASS     "20041105"
+// 固定 IP：Windows 熱點的網段是 192.168.137.x（電腦是 .1）
+// 網頁 http://192.168.137.50 同時顯示水站和車子；車子的 IP 要跟 plantpet/config.h 的 CAR_IP 一樣
+#define STATION_IP      192,168,137,50
+#define HOTSPOT_GW      192,168,137,1
+#define CAR_STATUS_URL  "http://192.168.137.51/status"
 #define OTA_HOSTNAME  "plantpet-station"
 #define OTA_PASS      "plantpet-ota"   // Arduino IDE 上傳時會問
 
-// IR 分級信標：每級用不同的 duty（=強度）和脈衝長度（車子靠低電位寬度分辨是哪一級）
-// 車子那邊的 IR_LEVEL_MARK_US 要跟這裡一樣（firmware/plantpet/config.h）
-#define IR_LEVELS 4
-const uint8_t  IR_LEVEL_DUTY[IR_LEVELS]    = {128, 40, 12, 3};      // L0 最強（50%）→ L3 最弱【待實測：各級在幾 cm 收得到】
-const uint16_t IR_LEVEL_MARK_US[IR_LEVELS] = {600, 900, 1200, 1500};
-const uint8_t  IR_LEVEL_PULSES[IR_LEVELS]  = {12, 3, 3, 3};         // L0 多發一點，遠處只收到 L0 時「收到比例」才夠高
 
 // const：放在 header 被多個 .cpp include 也不會重複定義
 const uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S3 的 MAC

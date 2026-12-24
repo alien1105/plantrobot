@@ -9,7 +9,7 @@
 //  角度：0° 車頭、+90° 左、180° 車尾、-90° 右（跟 Mover::turnBy 一致）
 // ---------------------------------------------------------------------
 struct LightReading {
-  float v[4];       // 前 左 後 右（已反轉，越大越亮）
+  float v[4];       // 左前 左後 右後 右前（已反轉，越大越亮）
   float avg;
   float dirDeg;     // 最亮的方向
   float contrast;   // 0＝四面一樣亮；越接近 1 方向越明確
@@ -43,8 +43,8 @@ public:
   }
 
 private:
-  static constexpr int   PINS[4]   = {PIN_LDR_FRONT, PIN_LDR_LEFT, PIN_LDR_BACK, PIN_LDR_RIGHT};
-  static constexpr float ANGLES[4] = {0.0f, 90.0f, 180.0f, -90.0f};
+  static constexpr int   PINS[4]   = {PIN_LDR_FL, PIN_LDR_RL, PIN_LDR_RR, PIN_LDR_FR};
+  static constexpr float ANGLES[4] = {45.0f, 135.0f, -135.0f, -45.0f};   // 左前 左後 右後 右前（0° 車頭、+90° 左）
 };
 
 // ---------------------------------------------------------------------
@@ -101,26 +101,12 @@ private:
 //  水站發 38kHz 脈衝串（見 firmware/station_beacon），收到時比例約 0.3，沒收到約 0
 //  接收頭請套一個遮光筒（像 P-06b），只看前方窄窄的角度，轉圈才分得出方向
 // ---------------------------------------------------------------------
-// 中斷：量每個 LOW 的寬度，對到哪一級就記一次
-// 放在 class 外：IRAM_ATTR 不能用在 header 裡的 inline 函式（連結會出錯）
-static volatile uint16_t irLevelHits[IR_LEVELS] = {};
-static volatile uint32_t irFellAt = 0;
-static void IRAM_ATTR irOnEdge() {
-  uint32_t now = micros();
-  if (digitalRead(PIN_IR_RX) == LOW) { irFellAt = now; return; }
-  uint32_t w = now - irFellAt;
-  for (int k = 0; k < IR_LEVELS; k++)
-    if (w + IR_LEVEL_TOL_US >= IR_LEVEL_MARK_US[k] && w <= IR_LEVEL_MARK_US[k] + IR_LEVEL_TOL_US) { irLevelHits[k]++; return; }
-}
-
 class IrBeacon {
 public:
   void begin() {
     pinMode(PIN_IR_RX, INPUT_PULLUP);
     if (PIN_IR_RX2 >= 0) pinMode(PIN_IR_RX2, INPUT_PULLUP);
     winStart_ = millis();
-    // shortcut: 分級只看第 1 顆；第 1 顆被擋住時 dwellLevel() 會是 -1（速度照 L0），要的話第 2 顆也掛一個中斷
-    attachInterrupt(digitalPinToInterrupt(PIN_IR_RX), irOnEdge, CHANGE);
   }
 
   void update() {
@@ -143,17 +129,8 @@ public:
   bool seen() const { return last_ >= IR_SEEN_RATIO; }
 
   // 停在一個角度「聽」一段時間，取平均
-  void beginDwell() {
-    dwellSum_ = 0; dwellN_ = 0;
-    for (int k = 0; k < IR_LEVELS; k++) irLevelHits[k] = 0;
-  }
+  void beginDwell() { dwellSum_ = 0; dwellN_ = 0; }
   float dwellRatio() const { return dwellN_ ? dwellSum_ / dwellN_ : last_; }
-
-  // 這次停下來聽到的最弱一級：0 = 只收到最強的（遠）… 3 = 最弱的也收到（很近）；-1 = 都沒收到
-  int dwellLevel() const {
-    for (int k = IR_LEVELS - 1; k >= 0; k--) if (irLevelHits[k] >= IR_LEVEL_MIN_HITS) return k;
-    return -1;
-  }
 
 private:
   unsigned long samples_ = 0, lows1_ = 0, lows2_ = 0, winStart_ = 0;

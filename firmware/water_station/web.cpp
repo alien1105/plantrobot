@@ -11,24 +11,26 @@
 
 static WebServer server(80);
 
-// 跟 plantpet.ino 的網頁一樣：把 /status 的每個欄位列成表格
+// 合併頁：水站自己的 /status ＋ 車子的 /status（車子有開 CORS），各列成一個表格
 static const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PlantPet</title>
 <style>body{font-family:system-ui,sans-serif;max-width:480px;margin:1rem auto;padding:0 1rem}
 table{border-collapse:collapse;width:100%}td{padding:.4rem .5rem;border-bottom:1px solid #ddd}
-td:first-child{color:#555;width:40%}#err{color:#b00}</style></head>
-<body><h1 id="t">PlantPet</h1><table id="s"></table><p id="err"></p>
+td:first-child{color:#555;width:40%}.err{color:#b00}</style></head>
+<body><h1>PlantPet</h1>
+<h2>水站</h2><table id="s1"></table><p class="err" id="e1"></p>
+<h2>車子</h2><table id="s2"></table><p class="err" id="e2"></p>
 <script>
-async function tick(){
+async function show(url,t,e){
   try{
-    const j=await (await fetch('/status')).json();
-    document.getElementById('t').textContent=j['裝置'];
-    const s=document.getElementById('s');s.textContent='';
-    for(const k in j){const r=s.insertRow();r.insertCell().textContent=k;r.insertCell().textContent=j[k];}
-    document.getElementById('err').textContent='';
-  }catch(e){document.getElementById('err').textContent='連不上，重試中…';}
+    const j=await (await fetch(url,{signal:AbortSignal.timeout(1500)})).json();
+    const s=document.getElementById(t);s.textContent='';
+    for(const k in j){if(k==='裝置')continue;const r=s.insertRow();r.insertCell().textContent=k;r.insertCell().textContent=j[k];}
+    document.getElementById(e).textContent='';
+  }catch(_){document.getElementById(e).textContent='連不上，重試中…';}
 }
+function tick(){show('/status','s1','e1');show(')HTML" CAR_STATUS_URL R"HTML(','s2','e2');}
 tick();setInterval(tick,2000);
 </script></body></html>)HTML";
 

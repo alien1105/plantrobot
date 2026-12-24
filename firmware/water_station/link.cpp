@@ -38,6 +38,7 @@ bool linkBegin() {
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
     Serial.printf("[wifi] 連上熱點，IP %s\n", WiFi.localIP().toString().c_str());
   }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  WiFi.config(IPAddress(STATION_IP), IPAddress(HOTSPOT_GW), IPAddress(255, 255, 255, 0), IPAddress(HOTSPOT_GW));
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   if (esp_now_init() != ESP_OK) return false;
   esp_now_peer_info_t peer = {};

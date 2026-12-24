@@ -123,20 +123,19 @@ void autoStep() {
 void printStatus() {
   const LightReading& r = circ.reading();
   say("模式=%s 行為=%s 輪子 L=%d R=%d", modeName(mode), active ? active->name() : "-", drive.left(), drive.right());
-  say("光 前%.0f 左%.0f 後%.0f 右%.0f | 平均 %.0f（目標 %.0f~%.0f）方向 %.0f° 對比 %.2f",
+  say("光 左前%.0f 左後%.0f 右後%.0f 右前%.0f | 平均 %.0f（目標 %.0f~%.0f）方向 %.0f° 對比 %.2f",
       r.v[0], r.v[1], r.v[2], r.v[3], r.avg, LIGHT_LOW, LIGHT_HIGH, r.dirDeg, r.contrast);
-  say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f（1:%.2f 2:%.2f）最弱級 %d",
+  say("土壤 %.0f%%（raw %d）口渴=%s | PIR=%s%s 靜止 %lums | IR 比例 %.2f（1:%.2f 2:%.2f）",
       soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
       pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "(暖機中)", drive.stillFor(),
-      ir.ratio(), ir.ratio1(), ir.ratio2(), ir.dwellLevel());
-  ir.beginDwell();   // 「最弱級」= 上次按 p 到這次之間聽到的，校正各級距離用
+      ir.ratio(), ir.ratio1(), ir.ratio2());
   say("熱點 Wi-Fi：%s | 排水：%s", stationLink.connected() ? "已連線" : "未連線", drain.isOpen() ? "開" : "關");
   say("%s | 今天日照 %.1f / %.1f 小時%s | msPerDeg=%.2f",
       circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
       circ.quotaMet() ? "（夠了）" : "", msPerDeg);
 }
 
-// ---------- 狀態網頁：瀏覽器開 http://<OTA_HOSTNAME>.local 或序列埠印出的 IP ----------
+// ---------- 狀態網頁：http://192.168.137.51（水站 http://192.168.137.50 那頁也會一起顯示車子） ----------
 // / 給網頁，/status 給 JSON，網頁每 2 秒抓一次；只讀，不能控制車子
 WebServer web(80);
 
@@ -166,17 +165,18 @@ void webStatus() {
   char buf[900];
   snprintf(buf, sizeof buf,
     "{\"裝置\":\"車子\",\"模式\":\"%s\",\"行為\":\"%s\",\"輪子\":\"L %d / R %d\","
-    "\"亮度\":\"%.0f（目標 %.0f~%.0f）\",\"最亮方向\":\"%.0f°\",\"光感 前/左/後/右\":\"%.0f / %.0f / %.0f / %.0f\","
+    "\"亮度\":\"%.0f（目標 %.0f~%.0f）\",\"最亮方向\":\"%.0f°\",\"光感 左前/左後/右後/右前\":\"%.0f / %.0f / %.0f / %.0f\","
     "\"土壤\":\"%.0f%%（raw %d）\",\"口渴\":\"%s\",\"PIR\":\"%s%s\","
-    "\"IR 比例\":\"%.2f（1:%.2f 2:%.2f）\",\"IR 最弱級\":\"%d\",\"排水\":\"%s\","
+    "\"IR 比例\":\"%.2f（1:%.2f 2:%.2f）\",\"排水\":\"%s\","
     "\"晝夜\":\"%s\",\"今天日照\":\"%.1f / %.1f 小時\",\"Wi-Fi\":\"%d dBm\",\"開機\":\"%lu 秒\"}",
     modeName(mode), active ? active->name() : "-", drive.left(), drive.right(),
     r.avg, LIGHT_LOW, LIGHT_HIGH, r.dirDeg, r.v[0], r.v[1], r.v[2], r.v[3],
     soil.percent(), soil.raw(), waterB.thirsty() ? "是" : "否",
     pir.high() ? "HIGH" : "low", pir.warmedUp() ? "" : "（暖機中）",
-    ir.ratio(), ir.ratio1(), ir.ratio2(), ir.dwellLevel(), drain.isOpen() ? "開" : "關",
+    ir.ratio(), ir.ratio1(), ir.ratio2(), drain.isOpen() ? "開" : "關",
     circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
     WiFi.RSSI(), millis() / 1000);
+  web.sendHeader("Access-Control-Allow-Origin", "*");   // 讓水站的合併頁（192.168.137.50）讀得到
   web.send(200, "application/json; charset=utf-8", buf);
 }
 

@@ -36,6 +36,7 @@ public:
     WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
       say("通訊：連上熱點，IP %s", WiFi.localIP().toString().c_str());
     }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    WiFi.config(CAR_IP, HOTSPOT_GW, IPAddress(255, 255, 255, 0), HOTSPOT_GW);
     WiFi.begin(WIFI_SSID, WIFI_PASS);
 
     if (esp_now_init() != ESP_OK) { say("通訊：ESP-NOW 初始化失敗"); return; }
