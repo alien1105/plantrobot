@@ -30,13 +30,14 @@ class Link {
 public:
   void begin() {
     WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(false);   // 自己換熱點（update()），不讓它一直重連同一個
+    WiFi.setAutoReconnect(true);
     WiFi.setSleep(false);   // 省電模式會漏收 ESP-NOW
     WiFi.onEvent(onFtmReport, ARDUINO_EVENT_WIFI_FTM_REPORT);
     WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
-      say("通訊：連上 %s，IP %s", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+      say("通訊：連上熱點，IP %s", WiFi.localIP().toString().c_str());
     }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
-    tryNet(0);
+    WiFi.config(CAR_IP, HOTSPOT_GW, IPAddress(255, 255, 255, 0), HOTSPOT_GW);
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
 
     if (esp_now_init() != ESP_OK) { say("通訊：ESP-NOW 初始化失敗"); return; }
     esp_now_peer_info_t peer = {};
@@ -50,16 +51,6 @@ public:
   }
 
   bool connected() const { return WiFi.status() == WL_CONNECTED; }
-
-  // 每圈呼叫：照 WIFI_NETS 順序試熱點，連不上 WIFI_TRY_MS 換下一個；斷線後從第 1 個重新試
-  // 跟水站（water_station/link.cpp）同一套規則，兩邊才會連到同一個熱點
-  void update() {
-    if (connected()) { lastOkAt_ = millis(); wasConnected_ = true; return; }
-    if (millis() - lastOkAt_ < WIFI_TRY_MS) return;
-    int next = wasConnected_ || netIdx_ + 1 >= NET_COUNT ? 0 : netIdx_ + 1;
-    wasConnected_ = false;
-    tryNet(next);
-  }
 
   void send(MsgType t) {
     if (!ok_) return;
@@ -102,23 +93,6 @@ private:
     free(r->ftm_report_data);                  // 舊版 IDF 要自己釋放報告記憶體
 #endif
     ftmDone_ = true;
-  }
-
-  static constexpr int NET_COUNT = sizeof(WIFI_NETS) / sizeof(WIFI_NETS[0]);
-  int netIdx_ = -1;
-  unsigned long lastOkAt_ = 0;
-  bool wasConnected_ = false;
-
-  void tryNet(int i) {
-    netIdx_ = i;
-    const WifiNet& n = WIFI_NETS[i];
-    const uint8_t* p = n.prefix;
-    if (p[0]) WiFi.config(IPAddress(p[0], p[1], p[2], CAR_HOST), IPAddress(p[0], p[1], p[2], 1),
-                          IPAddress(255, 255, 255, 0), IPAddress(p[0], p[1], p[2], 1));
-    else      WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));  // DHCP
-    WiFi.begin(n.ssid, n.pass);
-    lastOkAt_ = millis();
-    say("通訊：試熱點 %d：%s", i + 1, n.ssid);
   }
 
   bool ok_ = false;

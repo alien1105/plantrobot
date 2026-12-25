@@ -27,21 +27,16 @@
 #define DRAIN_TIMEOUT_MS      30000
 #define FAULT_RESET_MS        30000
 
-// Wi-Fi：三個熱點，照順序試，連不上 WIFI_TRY_MS 就換下一個；斷線後從第 1 個重新試
-// 水站和車子的清單、順序要一樣（plantpet/config.h 的 WIFI_NETS）：
-//   兩邊連到同一個熱點 → 同一個頻道 → ESP-NOW 才收得到；OTA 和網頁也走這個網路
+// Wi-Fi：水站和車子都連電腦熱點（要跟 plantpet/config.h 的 WIFI_SSID / WIFI_PASS 一樣）
+// 連同一個熱點 → 同一個頻道 → ESP-NOW 才收得到；OTA 也走這個網路
 // 熱點要設成 2.4 GHz（ESP32 不支援 5 GHz）
-// prefix：熱點網段的前三碼 → 固定 IP（水站 .STATION_HOST、車子 .CAR_HOST、閘道 .1）；{0,0,0} = 不固定（DHCP）
-//   Windows 熱點是 192.168.137；手機熱點的網段要自己看（iPhone 是 172.20.10，但只到 .14，要固定 IP 得把下面兩個號碼改小）
-struct WifiNet { const char *ssid, *pass; uint8_t prefix[3]; };
-const WifiNet WIFI_NETS[] = {
-  {"allen",       "20041105",    {192, 168, 137}},
-  {"填熱點2名稱", "填熱點2密碼", {0, 0, 0}},
-  {"填熱點3名稱", "填熱點3密碼", {0, 0, 0}},
-};
-#define WIFI_TRY_MS   10000
-#define STATION_HOST  50   // 網頁 http://<網段>.50 同時顯示水站和車子（車子要是 .CAR_HOST）
-#define CAR_HOST      51   // 要跟 plantpet/config.h 的 CAR_HOST 一樣
+#define WIFI_SSID     "allen"
+#define WIFI_PASS     "20041105"
+// 固定 IP：Windows 熱點的網段是 192.168.137.x（電腦是 .1）
+// 網頁 http://192.168.137.50 同時顯示水站和車子；車子的 IP 要跟 plantpet/config.h 的 CAR_IP 一樣
+#define STATION_IP      192,168,137,50
+#define HOTSPOT_GW      192,168,137,1
+#define CAR_STATUS_URL  "http://192.168.137.51/status"
 #define OTA_HOSTNAME  "plantpet-station"
 #define OTA_PASS      "plantpet-ota"   // Arduino IDE 上傳時會問
 

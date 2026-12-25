@@ -11,9 +11,6 @@
 
 static WebServer server(80);
 
-#define STR_(x) #x
-#define STR(x)  STR_(x)   // 把 CAR_HOST（數字）變成字串塞進網頁
-
 // 合併頁：水站自己的 /status ＋ 車子的 /status（車子有開 CORS），各列成一個表格
 static const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -33,9 +30,7 @@ async function show(url,t,e){
     document.getElementById(e).textContent='';
   }catch(_){document.getElementById(e).textContent='連不上，重試中…';}
 }
-// 車子在同一個網段的 .CAR_HOST（例如水站 192.168.137.50 → 車子 192.168.137.51）
-const CAR='http://'+location.hostname.replace(/\d+$/,')HTML" STR(CAR_HOST) R"HTML(')+'/status';
-function tick(){show('/status','s1','e1');show(CAR,'s2','e2');}
+function tick(){show('/status','s1','e1');show(')HTML" CAR_STATUS_URL R"HTML(','s2','e2');}
 tick();setInterval(tick,2000);
 </script></body></html>)HTML";
 

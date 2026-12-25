@@ -161,19 +161,14 @@ constexpr unsigned long LEAVE_BACK_MS     = 700;
 constexpr unsigned long FORCED_WATER_MS   = 5000;  // 測試指令 k 時，到站後假裝喝 5 秒
 
 // ---------------------------------------------------------------------
-//  跟水站通訊：車子和水站連同一個熱點（同頻道），訊息用 ESP-NOW
-//  三個熱點照順序試，連不上 WIFI_TRY_MS 換下一個；斷線後從第 1 個重新試
-//  water_station/config.h 的 WIFI_NETS 清單和順序要一樣，兩邊才會連到同一個；熱點要設成 2.4 GHz
-//  prefix：熱點網段前三碼 → 固定 IP（車子 .CAR_HOST、閘道 .1）；{0,0,0} = 不固定（DHCP，IP 看序列埠）
+//  跟水站通訊：車子和水站都連電腦熱點（同一個熱點 → 同頻道），訊息用 ESP-NOW
+//  water_station/config.h 的 WIFI_SSID / WIFI_PASS 要一樣；熱點要設成 2.4 GHz
 // ---------------------------------------------------------------------
-struct WifiNet { const char* ssid; const char* pass; uint8_t prefix[3]; };
-constexpr WifiNet WIFI_NETS[] = {
-  {"allen",       "20041105",    {192, 168, 137}},   // Windows 熱點
-  {"填熱點2名稱", "填熱點2密碼", {0, 0, 0}},
-  {"填熱點3名稱", "填熱點3密碼", {0, 0, 0}},
-};
-constexpr unsigned long WIFI_TRY_MS = 10000;
-constexpr uint8_t       CAR_HOST    = 51;   // 要跟水站 config.h 的 CAR_HOST 一樣（水站網頁靠這個找車子）
+constexpr const char* WIFI_SSID    = "allen";
+constexpr const char* WIFI_PASS    = "20041105";
+// 固定 IP（Windows 熱點網段 192.168.137.x，電腦是 .1）；水站 config.h 的 CAR_STATUS_URL 要跟這個一樣
+const IPAddress CAR_IP(192, 168, 137, 51);
+const IPAddress HOTSPOT_GW(192, 168, 137, 1);
 constexpr int         LINK_REPEAT  = 3;           // 重要訊息連送 3 次，防掉包
 // OTA：車子連上熱點後，Arduino IDE 選網路埠（名稱 = OTA_HOSTNAME）上傳
 constexpr const char* OTA_HOSTNAME = "allen";
