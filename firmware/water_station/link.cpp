@@ -2,32 +2,23 @@
 #include "config.h"
 #include <WiFi.h>
 #include <esp_now.h>
+#include <atomic>
 
-static Msg      pending;
-static uint8_t  tries = 0;
-static uint32_t sentAt = 0;
-static uint16_t nextSeq = 1;
-static volatile LinkStatus status = LINK_IDLE;
-static volatile bool       drainDone = false;
-static volatile int32_t    lastCarSeq = -1;   // 車子重送同一個 seq 時只回 ACK
-
-static void rawSend(const Msg &m) { esp_now_send(CAR_MAC, (const uint8_t *)&m, sizeof m); }
+static const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};   // 廣播，不用填車子的 MAC
+static std::atomic<uint32_t> flags{0};
+static std::atomic<uint32_t> lastAt{0};
+static std::atomic<uint8_t>  lastType{0};
+static uint8_t seqNo = 0;
 
 // 在 WiFi task 跑：只設旗標，不做事
 static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-  if (len != sizeof(Msg) || memcmp(info->src_addr, CAR_MAC, 6) != 0) return;
-  Msg m;
-  memcpy(&m, data, sizeof m);
-  if (m.station_id != STATION_ID) return;
-
-  if (m.type == MSG_ACK) {
-    if (status == LINK_PENDING && m.seq == pending.seq) status = LINK_ACKED;
-    return;
-  }
-  rawSend(Msg{STATION_ID, MSG_ACK, m.seq, 0});
-  if (m.seq == lastCarSeq) return;
-  lastCarSeq = m.seq;
-  if (m.type == MSG_DRAIN_DONE) drainDone = true;
+  if (len != (int)sizeof(LinkPacket)) return;
+  LinkPacket p;
+  memcpy(&p, data, sizeof p);
+  if (p.magic != LINK_MAGIC || p.type == 0 || p.type >= 32) return;
+  lastAt = millis();
+  lastType = p.type;
+  flags.fetch_or(1u << p.type);
 }
 
 bool linkBegin() {
@@ -36,41 +27,30 @@ bool linkBegin() {
   WiFi.setSleep(false);  // 省電模式會漏收 ESP-NOW
   WiFi.setAutoReconnect(true);
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
-    Serial.printf("[wifi] 連上熱點，IP %s\n", WiFi.localIP().toString().c_str());
+    Serial.printf("[wifi] 連上熱點，IP %s，頻道 %d\n", WiFi.localIP().toString().c_str(), (int)WiFi.channel());
   }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
   WiFi.config(IPAddress(STATION_IP), IPAddress(HOTSPOT_GW), IPAddress(255, 255, 255, 0), IPAddress(HOTSPOT_GW));
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   if (esp_now_init() != ESP_OK) return false;
   esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, CAR_MAC, 6);
+  memcpy(peer.peer_addr, BCAST, 6);
   peer.channel = 0;      // 跟著熱點的頻道
   peer.ifidx = WIFI_IF_STA;
   peer.encrypt = false;
   if (esp_now_add_peer(&peer) != ESP_OK) return false;
-  esp_now_register_recv_cb(onRecv);
-  return true;
+  return esp_now_register_recv_cb(onRecv) == ESP_OK;
 }
 
-void linkSend(uint8_t type, uint16_t arg) {
-  pending = Msg{STATION_ID, type, nextSeq++, arg};
-  tries = 1;
-  sentAt = millis();
-  status = LINK_PENDING;
-  rawSend(pending);
+void linkSend(MsgType t) {
+  LinkPacket p{LINK_MAGIC, (uint8_t)t, ++seqNo};
+  for (int i = 0; i < LINK_REPEAT; i++) esp_now_send(BCAST, (const uint8_t *)&p, sizeof p);
 }
 
-void linkUpdate() {
-  if (status != LINK_PENDING || millis() - sentAt < ACK_TIMEOUT_MS) return;
-  if (tries >= ACK_RETRY) { status = LINK_FAILED; return; }
-  tries++;
-  sentAt = millis();
-  rawSend(pending);
+bool linkTake(MsgType t) {
+  uint32_t bit = 1u << t;
+  return (flags.fetch_and(~bit) & bit) != 0;
 }
 
-LinkStatus linkStatus() { return status; }
-
-bool linkTakeDrainDone() {
-  if (!drainDone) return false;
-  drainDone = false;
-  return true;
-}
+void     linkClear()    { flags = 0; }
+uint8_t  linkLastType() { return lastType; }
+uint32_t linkLastAt()   { return lastAt; }

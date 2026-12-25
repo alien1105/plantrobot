@@ -1,10 +1,10 @@
-# PlantPet 水站程式架構（v1，2026-12-10）
+# PlantPet 水站程式架構（v1，2026-12-10；ESP-NOW 於 2026-12-25 改成跟車子同一套格式）
 
 第一版只做三件事：
 
 1. **IR 發送**：一直發信標，讓車上左右兩顆 TSOP38238 找方向。
 2. **限位開關觸發 → 水泵運作**：前擋板壓到 Endstop，確認到站後開水泵澆水。
-3. **通知車子開排水口**：澆完後用 ESP-NOW 通知車上的 ESP32，讓它驅動 MG90S 開閥排水。
+3. **跟車子互相通知**：用 ESP-NOW 告訴車子到站和澆完。排水閥由車子自己控制：到站就打開，水流光才關。
 
 機構見 `water_station_v1.md`，車殼與排水閥見 `plantpet_v6_handoff.md`。
 標 **【待定】** 的是還沒決定或還沒實測的項目。
@@ -37,19 +37,15 @@
  [IDLE] IR 信標一直發
     │  Endstop 連續壓住 300 ms
     ▼
- [DOCKED] 送 DOCKED 給車子 → 車子停馬達、回 ACK
-    │  收到 ACK（500 ms 沒收到就重送，3 次都沒回 → FAULT）
+ [DOCKED] 每 500 ms 送 DOCKED → 車子停馬達、打開排水閥、回 READY
+    │  收到 READY（5 s 都沒收到 → FAULT）
     ▼
- [WATERING] 水泵開 WATER_MS
-    │  時間到 → 水泵關
-    │  （中途 Endstop 放開 → 水泵立刻關 → FAULT）
+ [WATERING] 水泵開，最多 WATER_MS
+    │  時間到，或車子送 STOP_WATER（喝飽了）→ 水泵關
+    │  （中途 Endstop 放開 → 水泵立刻關 → 送 WATER_DONE → FAULT）
     ▼
- [SOAKING] 等 SOAK_MS，讓多的水流到集水盤
-    │
-    ▼
- [DRAINING] 送 OPEN_DRAIN 給車子
-    │  車子：開閥 → 等 DRAIN_MS → 關閥 → 回 DRAIN_DONE
-    │  （DRAIN_TIMEOUT 內沒回 → 照樣往下）
+ [DRAINING] 每 500 ms 送 WATER_DONE → 車子等水流光（15 s）、關閥、送 BYE
+    │  （DRAIN_TIMEOUT_MS 內沒收到 BYE → 照樣往下；車子已經離開 → 直接回 IDLE）
     ▼
  [RELEASING] 等車子離開（Endstop 連續放開 300 ms）
     │
@@ -57,13 +53,13 @@
  [IDLE]
 
  [FAULT] 水泵關、狀態燈快閃，30 s 後：
-         - 這一趟還沒開過水泵（例如 ACK 逾時）→ 回 IDLE，車子還壓著就重送 DOCKED
+         - 這一趟還沒開過水泵（例如沒等到 READY）→ 回 IDLE，車子還壓著就重送 DOCKED
          - 已經開過水泵 → 等車子離開才回 IDLE，避免同一趟澆兩次
 ```
 
-DOCKED 到 DRAINING 之間只要 Endstop 放開（車子提早離開），都會關水泵、進 FAULT。
+**車子只有在「找水」狀態才會回 READY。** 用手推進水站測試時，先在車子的序列埠按 `k`（假裝口渴）。
 
-**IR 什麼時候發**：除了 DOCKED 到 RELEASING 這段，其他時間都一直發。到站後關掉，比較省電，也不會干擾。
+**IR 什麼時候發**：IDLE 和 FAULT 時一直發。DOCKED 到 RELEASING 這段關掉，比較省電，也不會干擾。
 
 ---
 
@@ -72,11 +68,11 @@ DOCKED 到 DRAINING 之間只要 Endstop 放開（車子提早離開），都會
 ```
 water_station/
 ├── water_station.ino   // setup()、loop()：只呼叫各模組的 update()
-├── config.h            // 腳位、時間參數、車子 MAC
+├── config.h            // 腳位、時間參數、Wi-Fi
 ├── ir_beacon.h/.cpp    // IR 信標 on/off
 ├── dock_sensor.h/.cpp  // Endstop 去彈跳 → docked / undocked
 ├── pump.h/.cpp         // 水泵：定時開、硬上限、緊急停
-├── link.h/.cpp         // ESP-NOW 收發、ACK、重送
+├── link.h/.cpp         // ESP-NOW 收發（格式跟車子 comms.h 一樣）
 └── station_fsm.h/.cpp  // 狀態機（第 2 節的流程）
 ```
 
@@ -111,59 +107,56 @@ TSOP38238 有自動增益控制（AGC），**連續的 38 kHz 會被它當成雜
 
 ### 3.4 `link`（ESP-NOW）
 
-兩邊互相記住對方的 MAC（寫在 `config.h`）。
+用**廣播**，不用填對方的 MAC。格式跟車子的 `plantpet/comms.h` 一模一樣，改的話兩邊都要改。
 
 ```cpp
-struct Msg {
-  uint8_t  station_id;
+struct LinkPacket {
+  uint32_t magic;  // 0x504C5054 "PLPT"，不對就丟掉
   uint8_t  type;   // 見下表
-  uint16_t seq;    // 序號：配對 ACK、去除重複
-  uint16_t arg;    // 例如排水秒數
+  uint8_t  seq;
 };
 ```
 
-| type | 方向 | 意思 | 車子要做的事 |
-|---|---|---|---|
-| `DOCKED` | 站 → 車 | 限位開關已壓住 | 馬達停（短路煞車），回 `ACK` |
-| `OPEN_DRAIN` | 站 → 車 | 澆完了，請排水 | 回 `ACK` → 舵機開閥 → 等 `arg` 秒 → 關閥 → 送 `DRAIN_DONE` |
-| `DRAIN_DONE` | 車 → 站 | 排完了，要離開 | 倒車離站 |
-| `ACK` | 雙向 | 收到了（同一個 `seq`） | — |
+| type | 方向 | 意思 |
+|---|---|---|
+| 1 `DOCKED` | 站 → 車 | 限位開關已壓住 |
+| 2 `READY` | 車 → 站 | 停好了、排水閥打開了，可以澆水 |
+| 3 `STOP_WATER` | 車 → 站 | 喝飽了，停水 |
+| 4 `WATER_DONE` | 站 → 車 | 澆水結束 |
+| 5 `BYE` | 車 → 站 | 排水閥關好，要離開了 |
 
-規則：`DOCKED`、`OPEN_DRAIN`、`DRAIN_DONE` 都要等 `ACK`，沒收到就重送，間隔 500 ms，最多 3 次。
+規則：每個訊息連送 3 次。`DOCKED` 和 `WATER_DONE` 沒等到車子回應，每 500 ms 重送。
 
 ---
 
 ## 4. 安全規則
 
-1. 只有在 **Endstop 壓住**而且**車子回了 DOCKED 的 ACK** 時，才開水泵。這樣可以確定通訊是通的，之後的排水指令送得到。
+1. 只有在 **Endstop 壓住**而且**車子回了 READY** 時，才開水泵。這樣可以確定通訊是通的，排水閥也已經打開。
 2. 澆水中 Endstop 一放開，水泵立刻關。
 3. 水泵有硬上限時間，`pump` 模組自己也會擋一次。
-4. 車子收到重複的 `OPEN_DRAIN`（同一個 `seq`）只回 ACK，不再開一次閥。
+4. `DRAIN_TIMEOUT_MS` 要比車子的 `DRAIN_WAIT_MS`（15 s）長。
 
 ---
 
 ## 5. `config.h` 參數
 
 ```cpp
-#define STATION_ID            1
 #define IR_PIN                18
 #define ENDSTOP_PIN           27
 #define PUMP_PIN              26
 #define LED_PIN               2
 #define ENDSTOP_ACTIVE_LEVEL  LOW      // 實測：壓下 = LOW
 #define DOCK_CONFIRM_MS       300
-#define ACK_TIMEOUT_MS        500
-#define ACK_RETRY             3
+#define LINK_REPEAT           3
+#define RESEND_MS             500
+#define READY_TIMEOUT_MS      5000
 #define WATER_MS              4000     // 量出流量後再調
 #define PUMP_MAX_MS           15000
-#define SOAK_MS               20000
-#define DRAIN_SEC             8        // 交接文件建議開閥 5–10 s
 #define DRAIN_TIMEOUT_MS      30000
 #define FAULT_RESET_MS        30000
-const uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S3 的 MAC
 ```
 
-水站開機時會從序列埠印出自己的 MAC（`[station] MAC ...`），把它填到車子的程式裡。
+腳位以 `config.h` 為準。
 
 ---
 
@@ -171,7 +164,7 @@ const uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S
 
 - 水站和車子都連**電腦熱點**（兩邊 `config.h` 的 `WIFI_SSID` / `WIFI_PASS` 要一樣）。連同一個熱點就在同一個頻道，ESP-NOW 才收得到。
 - 熱點要設成 **2.4 GHz**（ESP32 不支援 5 GHz）。Windows：設定 → 網路 → 行動熱點 → 網路頻帶選 2.4 GHz。
-- 熱點沒開或沒連上時，ESP-NOW 可能收不到 → 到站時等不到 ACK → FAULT。
+- 熱點沒開或沒連上時，ESP-NOW 可能收不到 → 到站時等不到 READY → FAULT。
 - 兩邊都關掉 Wi-Fi 省電模式（`setSleep(false)`），不然會漏收 ESP-NOW。
 - **第一次一定要用 USB 燒**，之後才能無線更新：
   1. 開電腦熱點，等水站、車子連上（序列埠會印出 IP）。
@@ -200,7 +193,7 @@ const uint8_t CAR_MAC[6] = {0x00,0x00,0x00,0x00,0x00,0x00}; // 填車子 ESP32-S
 1. **Endstop**：序列埠印出壓下／放開，確認觸發電位。
 2. **水泵**：用序列埠指令開關，量流量，測硬上限。
 3. **IR 發送**：車上兩顆 TSOP 收，量左右判斷的範圍。
-4. **ESP-NOW**：兩邊互傳 `Msg`，測 ACK 和重送。車子收到 `OPEN_DRAIN` 就轉舵機。
+4. **ESP-NOW**：車子按 `k` 進找水狀態，壓下 Endstop，確認收到 READY、舵機轉動。
 5. 整個流程串起來實測。
 
 ---

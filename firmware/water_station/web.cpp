@@ -34,22 +34,25 @@ function tick(){show('/status','s1','e1');show(')HTML" CAR_STATUS_URL R"HTML(','
 tick();setInterval(tick,2000);
 </script></body></html>)HTML";
 
-static const char *linkName(LinkStatus s) {
-  switch (s) {
-    case LINK_PENDING: return "等車子回 ACK";
-    case LINK_ACKED:   return "車子已回 ACK";
-    case LINK_FAILED:  return "車子沒回應";
-    default:           return "閒置";
+static const char *msgName(uint8_t t) {
+  switch (t) {
+    case MSG_READY:      return "READY";
+    case MSG_STOP_WATER: return "STOP_WATER";
+    case MSG_BYE:        return "BYE";
+    default:             return "其他";
   }
 }
 
 static void handleStatus() {
-  char buf[400];
+  char link[64];
+  if (linkLastType() == 0) snprintf(link, sizeof link, "還沒收到過車子的訊息");
+  else snprintf(link, sizeof link, "%s（%lu 秒前）", msgName(linkLastType()), (unsigned long)((millis() - linkLastAt()) / 1000));
+  char buf[500];
   snprintf(buf, sizeof buf,
     "{\"裝置\":\"水站\",\"狀態\":\"%s\",\"車子到站\":\"%s\",\"水泵\":\"%s\",\"ESP-NOW\":\"%s\","
     "\"Wi-Fi\":\"%d dBm\",\"開機\":\"%lu 秒\"}",
     fsmStateName(), dockIsDocked() ? "是" : "否", pumpRunning() ? "開" : "關",
-    linkName(linkStatus()), WiFi.RSSI(), millis() / 1000);
+    link, WiFi.RSSI(), millis() / 1000);
   server.send(200, "application/json; charset=utf-8", buf);
 }
 

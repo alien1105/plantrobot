@@ -6,7 +6,7 @@
 //    abort()       ：被更高優先權搶走時呼叫，回到初始狀態
 //
 //  優先權（在 plantpet.ino）：緊急停止 > 找水 > 跟人互動 > 找光 > 休息
-//  （找水排在互動前面 → 口渴時不理人）
+//  （找水排在互動前面 → 口渴時不理人、不找光；找不到水站也是原地等一下再找，不會讓出控制權）
 // =====================================================================
 #include "config.h"
 #include "motion.h"
@@ -182,7 +182,7 @@ public:
 
   void step() override {
     // 找的過程中隨時可能到站（水站通知或車頭開關）
-    if (st_ != IDLE && st_ < WATERING && (b_.link.take(MSG_DOCKED) || dockSwitchPressed())) {
+    if (st_ > RETRY_WAIT && st_ < WATERING && (b_.link.take(MSG_DOCKED) || dockSwitchPressed())) {
       startDocked();
       return;
     }
@@ -190,11 +190,17 @@ public:
     switch (st_) {
       case IDLE:
         say("找水：口渴了（濕度 %.0f%%）", b_.soil.percent());
+        retry_ = false;
         daze_.reset();
         scans_ = 0; ftmSteps_ = 0; prevDist_ = -1;
         b_.link.clearAll();
         if (USE_FTM && b_.link.connected()) { say("找水：先用 Wi-Fi 量距離"); startFtmRound(); }
         else { say("找水：不用 Wi-Fi 測距，直接用 IR 找"); startFullScan(); }
+        break;
+
+      // 上一次沒喝到：停在原地等 WATER_COOLDOWN_MS 再找，不讓互動、找光插進來
+      case RETRY_WAIT:
+        if (!thirsty_ || millis() >= cooldownUntil_) { b_.mover.stop(); st_ = IDLE; }
         break;
 
       // ---------- FTM 階段 ----------
@@ -275,11 +281,13 @@ public:
           startDraining();
         } else if (b_.link.take(MSG_WATER_DONE)) {
           say("找水：水站說澆完了（濕度 %.0f%%）", b_.soil.percent());
+          if (forced_) { thirsty_ = false; forced_ = false; }   // 測試指令 k：喝過一次就算完成
+          cooldownUntil_ = millis() + WATER_COOLDOWN_MS;        // 水滲下去要時間，等一下再看還渴不渴
           startDraining();
         } else if (t > WATER_TIMEOUT_MS) {
           say("找水：等好久都沒澆完…先離開，晚點再來");
           b_.link.send(MSG_STOP_WATER);
-          cooldownUntil_ = millis() + WATER_COOLDOWN_MS;
+          retry_ = true;
           startDraining();
         }
         break;
@@ -294,7 +302,11 @@ public:
         }
         break;
       case LEAVE:
-        if (!busy()) { b_.link.clearAll(); st_ = IDLE; }
+        if (!busy()) {
+          b_.link.clearAll();
+          if (retry_) waitRetry();
+          else st_ = IDLE;
+        }
         break;
     }
   }
@@ -305,13 +317,14 @@ public:
       b_.link.send(MSG_STOP_WATER);
       b_.drain.close();
     }
+    if (st_ == RETRY_WAIT) cooldownUntil_ = 0;   // 恢復後直接重新找水
     st_ = IDLE;
   }
 
 private:
   // 注意：WATERING 之後的狀態要排在最後（step() 開頭用 st_ < WATERING 判斷）
   enum State {
-    IDLE,
+    IDLE, RETRY_WAIT,
     FTM_REQ, FTM_WAIT, FTM_TURN, FTM_HOP,
     SCAN_PRETURN, SCAN_TURN, SCAN_DWELL, SPACE_OUT, AIM, HOP, CHECK,
     WANDER_TURN, WANDER_HOP, WANDER_THINK,
@@ -466,9 +479,13 @@ private:
 
   void giveUp() {
     say("找水：找不到水站，先休息 %lu 秒", WATER_COOLDOWN_MS / 1000);
+    waitRetry();
+  }
+
+  void waitRetry() {
     cooldownUntil_ = millis() + WATER_COOLDOWN_MS;
     b_.mover.stop();
-    st_ = IDLE;
+    st_ = RETRY_WAIT;
   }
 
   // ---- 到站 ----
@@ -489,6 +506,7 @@ private:
 
   Daze daze_;
   bool thirsty_ = false, forced_ = false, circular_ = true;
+  bool retry_ = false;   // 這次沒喝到 → 離站後原地等一下再找
   float ratio_[24] = {0};
   float samp_[FTM_SAMPLES] = {0};
   int n_ = 0, i_ = 0, scans_ = 0, hops_ = 0, nSamp_ = 0, fails_ = 0, ftmSteps_ = 0;
