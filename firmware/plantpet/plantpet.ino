@@ -135,7 +135,7 @@ void printStatus() {
       circ.quotaMet() ? "（夠了）" : "", msPerDeg);
 }
 
-// ---------- 狀態網頁：http://192.168.137.51（水站 http://192.168.137.50 那頁也會一起顯示車子） ----------
+// ---------- 狀態網頁：http://<熱點網段>.CAR_HOST（水站 .50 那頁也會一起顯示車子） ----------
 // / 給網頁，/status 給 JSON，網頁每 2 秒抓一次；只讀，不能控制車子
 WebServer web(80);
 
@@ -176,7 +176,7 @@ void webStatus() {
     ir.ratio(), ir.ratio1(), ir.ratio2(), drain.isOpen() ? "開" : "關",
     circ.isNight() ? "晚上" : "白天", circ.doseHours(), LIGHT_QUOTA_HOURS,
     WiFi.RSSI(), millis() / 1000);
-  web.sendHeader("Access-Control-Allow-Origin", "*");   // 讓水站的合併頁（192.168.137.50）讀得到
+  web.sendHeader("Access-Control-Allow-Origin", "*");   // 讓水站的合併頁讀得到
   web.send(200, "application/json; charset=utf-8", buf);
 }
 
@@ -288,6 +288,7 @@ void setup() {
 
 void loop() {
   ArduinoOTA.handle();
+  stationLink.update();   // 熱點斷線或連不上 → 換下一個
   web.handleClient();
   // 底層每圈都要跑（馬達計時、加減速、IR 取樣、土壤平滑）
   mover.update();
